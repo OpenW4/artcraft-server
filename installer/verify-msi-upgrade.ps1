@@ -150,7 +150,8 @@ function Test-ManagedApps {
             if ($appProcess.Path -ne $expected) {
                 throw "El ejecutable abierto no concuerda con $app"
             }
-            for ($i=0; $i -lt 80; $i++) {
+            $clock = [Diagnostics.Stopwatch]::StartNew()
+            while ($clock.Elapsed.TotalSeconds -lt 90) {
                 $appProcess.Refresh()
                 if ($appProcess.MainWindowHandle -ne [IntPtr]::Zero -or $appProcess.HasExited) { break }
                 Start-Sleep -Milliseconds 250

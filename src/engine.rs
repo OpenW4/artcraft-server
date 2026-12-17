@@ -237,15 +237,58 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
     }
 }
 
+#[cfg(windows)]
 pub fn launch_app(executable: &Path) -> Result<u32> {
-    let child = std::process::Command::new(executable)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .current_dir(executable.parent().context("ruta de aplicación inválida")?)
-        .spawn()
-        .context("no se pudo abrir la aplicación instalada")?;
-    Ok(child.id())
+    use std::{
+        io,
+        os::windows::io::{FromRawHandle, OwnedHandle},
+        ptr,
+    };
+    use widestring::U16CString;
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NEW_PROCESS_GROUP, CreateProcessW, DETACHED_PROCESS, PROCESS_INFORMATION,
+        STARTUPINFOW,
+    };
+
+    let parent = executable.parent().context("ruta de aplicación inválida")?;
+    let directory = U16CString::from_os_str(parent)?;
+    let application = U16CString::from_os_str(executable)?;
+    let mut command_line = Vec::with_capacity(application.len() + 3);
+    command_line.push(u16::from(b'"'));
+    command_line.extend_from_slice(application.as_slice());
+    command_line.extend([u16::from(b'"'), 0]);
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut process = PROCESS_INFORMATION::default();
+    // Disable handle inheritance so an app cannot keep craftctl's output pipe open.
+    let started = unsafe {
+        CreateProcessW(
+            application.as_ptr(),
+            command_line.as_mut_ptr(),
+            ptr::null(),
+            ptr::null(),
+            0,
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+            ptr::null(),
+            directory.as_ptr(),
+            &startup,
+            &mut process,
+        )
+    };
+    if started == 0 {
+        return Err(io::Error::last_os_error()).context("no se pudo abrir la aplicación instalada");
+    }
+    // A successful call returned two owned handles. Closing them leaves the GUI process running.
+    let _process = unsafe { OwnedHandle::from_raw_handle(process.hProcess) };
+    let _thread = unsafe { OwnedHandle::from_raw_handle(process.hThread) };
+    Ok(process.dwProcessId)
+}
+
+#[cfg(not(windows))]
+pub fn launch_app(_: &Path) -> Result<u32> {
+    anyhow::bail!("el lanzador de aplicaciones requiere Windows")
 }
 
 pub(crate) fn prepare_root(path: &Path) -> Result<PathBuf> {
