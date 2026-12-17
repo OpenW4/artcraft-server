@@ -1,12 +1,16 @@
 param(
-    [Parameter(Mandatory)] [string]$BaselineMsi,
+    [string]$BaselineMsi,
     [Parameter(Mandatory)] [string]$UpgradeMsi,
-    [Parameter(Mandatory)] [string]$BaselineRecoveryBin,
-    [Parameter(Mandatory)] [string]$Packages,
-    [Parameter(Mandatory)] [string]$Fixtures,
+    [string]$BaselineRecoveryBin,
+    [string]$Packages,
+    [string]$Fixtures,
     [Parameter(Mandatory)] [string]$TestDir,
     [string]$SeedDir,
     [ValidateSet('0.23.1','0.23.2')] [string]$PdfBaseline = '0.23.1',
+    [version]$BaselineVersion = '0.8.0',
+    [version]$UpgradeVersion = '0.9.0',
+    [switch]$Smoke,
+    [switch]$HeadlessOnly,
     [switch]$IsolatedFamily
 )
 
@@ -24,11 +28,18 @@ if ((Test-Path -LiteralPath $settingsKey) -or (Get-ItemProperty -LiteralPath $ru
     throw 'El perfil contiene una instalación de ArtCraft Server'
 }
 
-$BaselineMsi = (Resolve-Path -LiteralPath $BaselineMsi).Path
 $UpgradeMsi = (Resolve-Path -LiteralPath $UpgradeMsi).Path
-$BaselineRecoveryBin = (Resolve-Path -LiteralPath $BaselineRecoveryBin).Path
-$Packages = (Resolve-Path -LiteralPath $Packages).Path
-$Fixtures = (Resolve-Path -LiteralPath $Fixtures).Path
+if ($BaselineMsi) {
+    $BaselineMsi = (Resolve-Path -LiteralPath $BaselineMsi).Path
+    if ($UpgradeVersion -le $BaselineVersion) { throw 'La candidata debe superar a la versión base' }
+} elseif (!$Smoke) {
+    throw 'La regresión completa requiere el MSI anterior'
+}
+if (!$Smoke) {
+    $BaselineRecoveryBin = (Resolve-Path -LiteralPath $BaselineRecoveryBin).Path
+    $Packages = (Resolve-Path -LiteralPath $Packages).Path
+    $Fixtures = (Resolve-Path -LiteralPath $Fixtures).Path
+}
 if ($SeedDir) { $SeedDir = (Resolve-Path -LiteralPath $SeedDir).Path }
 
 if (Test-Path -LiteralPath $TestDir) { throw 'Se requiere un directorio de ensayo nuevo' }
@@ -39,15 +50,16 @@ $ctl = Join-Path $bin 'craftctl.exe'
 $launcher = Join-Path $bin 'artcraft-maintenance.exe'
 $scope = (New-Item -ItemType Directory -Path (Join-Path $TestDir 'Entrada autorizada')).FullName
 $docx = Join-Path $scope 'ensayo.docx'
-Copy-Item -LiteralPath (Join-Path $Fixtures 'phase0.docx') -Destination $docx
-$pdf = (Resolve-Path -LiteralPath (Join-Path $Fixtures 'fixture.pdf')).Path
-
-$release = [ordered]@{
-    wordcraft = @('0.20.1','0.21.0','word-to-pdf',$docx)
-    gridcraft = @('0.19.1','0.20.0','grid-csv-to-xlsx', (Join-Path $Fixtures 'fixture.csv'))
-    deckcraft = @('0.19.1','0.20.0','deck-inspect', (Join-Path $Fixtures 'fixture.pptx'))
-    pdfcraft = @($PdfBaseline,'0.23.2','pdf-inspect',$pdf)
-    notecraft = @('0.0.34','0.0.37','note-tree', (Join-Path $Fixtures 'notes-phase0'))
+if (!$Smoke) {
+    Copy-Item -LiteralPath (Join-Path $Fixtures 'phase0.docx') -Destination $docx
+    $pdf = (Resolve-Path -LiteralPath (Join-Path $Fixtures 'fixture.pdf')).Path
+    $release = [ordered]@{
+        wordcraft = @('0.20.1','0.21.0','word-to-pdf',$docx)
+        gridcraft = @('0.19.1','0.20.0','grid-csv-to-xlsx', (Join-Path $Fixtures 'fixture.csv'))
+        deckcraft = @('0.19.1','0.20.0','deck-inspect', (Join-Path $Fixtures 'fixture.pptx'))
+        pdfcraft = @($PdfBaseline,'0.23.2','pdf-inspect',$pdf)
+        notecraft = @('0.0.34','0.0.37','note-tree', (Join-Path $Fixtures 'notes-phase0'))
+    }
 }
 function Has-Archive([string]$App, [string]$Version) {
     $path = Join-Path $Packages "$App-$Version-windows-x64-portable.zip"
@@ -56,7 +68,7 @@ function Has-Archive([string]$App, [string]$Version) {
     return (Get-FileHash -LiteralPath $path).Hash -eq $record.sha256
 }
 $catalog = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../paquetes-x64.json') | ConvertFrom-Json
-if (!$SeedDir) {
+if (!$Smoke -and !$SeedDir) {
     foreach ($row in $release.GetEnumerator()) {
         foreach ($version in $row.Value[0..1]) {
             if (!(Has-Archive $row.Key $version)) { throw "Falta el paquete verificado $($row.Key) $version" }
@@ -64,7 +76,7 @@ if (!$SeedDir) {
     }
 }
 
-function Product-Code([string]$Path) {
+function Product-Code([string]$Path, [version]$Version) {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $db = $installer.OpenDatabase($Path,0)
     if ($db.SummaryInformation(0).Property(7) -notmatch '^x64;') { throw 'MSI de otra arquitectura' }
@@ -75,8 +87,8 @@ function Product-Code([string]$Path) {
         $properties[$row.StringData(1)] = $row.StringData(2)
     }
     $family = if ($IsolatedFamily) { '{58ED7B0D-F626-4241-A190-CBDD8F94C1B0}' } else { '{CD55060A-9336-4FE9-AE16-9C2FCA942A45}' }
-    if ($properties.UpgradeCode -ne $family -or !$properties.ProductCode) {
-        throw 'No coincide la familia MSI del ensayo'
+    if ($properties.UpgradeCode -ne $family -or !$properties.ProductCode -or $properties.ProductVersion -ne "$Version") {
+        throw 'No coinciden la familia o la versión MSI del ensayo'
     }
     return $properties.ProductCode
 }
@@ -171,13 +183,13 @@ function With-ModifiedExecutable([string]$Path, [scriptblock]$Check) {
     }
 }
 
-$baselineCode = Product-Code $BaselineMsi
-$upgradeCode = Product-Code $UpgradeMsi
+$baselineCode = if ($BaselineMsi) { Product-Code $BaselineMsi $BaselineVersion }
+$upgradeCode = Product-Code $UpgradeMsi $UpgradeVersion
 $testMotor = $null
 $opened = @{}
 $clean = $false
 try {
-    if ($SeedDir) {
+    if (!$Smoke -and $SeedDir) {
         @'
 import json
 import shutil
@@ -210,24 +222,65 @@ with sqlite3.connect((source / "inventory.sqlite3").as_uri() + "?mode=ro", uri=T
 '@ | py - $SeedDir $data
         if ($LASTEXITCODE) { throw 'No se pudo preparar el inventario verificado de ensayo' }
     }
-    Invoke-Msi ('/i "'+$BaselineMsi+'" INSTALLFOLDER="'+$bin+'" ARTCRAFTDATADIR="'+$data+'"') '01-instalar-0.8.0'
-    $null = Wait-Motor '0.8.0'
-    foreach ($app in 'wordcraft','pdfcraft') {
-        $method = Activate-Package 'install' $app $release[$app][0]
-        Write-Output "Instalación $app $($release[$app][0]): $method."
-    }
+    $firstMsi = if ($BaselineMsi) { $BaselineMsi } else { $UpgradeMsi }
+    $firstVersion = if ($BaselineMsi) { $BaselineVersion } else { $UpgradeVersion }
+    Invoke-Msi ('/i "'+$firstMsi+'" INSTALLFOLDER="'+$bin+'" ARTCRAFTDATADIR="'+$data+'"') "01-instalar-$firstVersion"
+    $null = Wait-Motor "$firstVersion"
     $policyFile = Join-Path $data 'automation.json'
     $null = Craft @('automation','allow',$scope)
     $policy = (Get-FileHash -LiteralPath $policyFile).Hash
-    $pdfBefore = Managed 'pdfcraft' | ConvertTo-Json -Depth 8 -Compress
+    if ($Smoke) {
+        $entries = @(Craft @('list'))
+        if ($entries.Count -ne 5 -or @($entries | Where-Object managed).Count) {
+            throw 'El almacén nuevo debe tener las cinco aplicaciones del catálogo sin gestionar'
+        }
+        $inventory = $entries | ConvertTo-Json -Depth 8 -Compress
+        if (@(Craft @('jobs','list') | Where-Object { $_ }).Count) { throw 'La cola inicial debe estar vacía' }
+        if ($BaselineMsi) {
+            Invoke-Msi ('/i "'+$UpgradeMsi+'"') "02-actualizar-$UpgradeVersion"
+            $null = Wait-Motor "$UpgradeVersion"
+            if ((Get-FileHash -LiteralPath $policyFile).Hash -ne $policy -or
+                (@(Craft @('list')) | ConvertTo-Json -Depth 8 -Compress) -ne $inventory) {
+                throw 'La actualización cambió la política o el inventario vacío'
+            }
+        }
+        Stop-Motor
+        $archive = Join-Path $TestDir 'recuperacion.zip'
+        $null = Craft @('backup','create',$archive)
+        $null = Craft @('backup','verify',$archive)
+        $bad = Join-Path $TestDir 'invalida.zip'
+        Set-Content -LiteralPath $bad -Value 'archivo de prueba inválido'
+        Expect-Failure @('backup','verify',$bad) 'ZIP'
+        Move-Item -LiteralPath $data -Destination (Join-Path $TestDir 'Estado anterior')
+        $null = Craft @('backup','restore',$archive,'--confirm')
+        $starter = Start-Process $launcher -ArgumentList ('start --data-dir "' + $data + '"') -WindowStyle Hidden -PassThru
+        if (!$starter.WaitForExit(30000) -or $starter.ExitCode) { throw 'No se pudo iniciar el almacén restaurado' }
+        $null = Wait-Motor "$UpgradeVersion"
+        if ((Get-FileHash -LiteralPath $policyFile).Hash -ne $policy -or
+            (@(Craft @('list')) | ConvertTo-Json -Depth 8 -Compress) -ne $inventory) {
+            throw 'La restauración cambió la política o el inventario vacío'
+        }
+        if (@(Craft @('jobs','list') | Where-Object { $_ }).Count) { throw 'La cola restaurada debe estar vacía' }
+        $null = Craft @('diagnostics','--out',(Join-Path $TestDir 'diagnostico.json'))
+        Invoke-Msi "/x $upgradeCode" "03-desinstalar-$UpgradeVersion"
+        if ((Test-Path -LiteralPath $ctl) -or !(Test-Path -LiteralPath $policyFile)) { throw 'La desinstalación no dejó los datos intactos' }
+        $clean = $true
+        Write-Output "Regresión MSI $firstVersion → $UpgradeVersion completada. Arranque, IPC, copia, rechazo de ZIP inválido, restauración, diagnóstico y desinstalación."
+        return
+    }
+    foreach ($app in $release.Keys) {
+        $method = Activate-Package 'install' $app $release[$app][0]
+        Write-Output "Instalación $app $($release[$app][0]): $method."
+    }
+    $installationsBefore = @($release.Keys | ForEach-Object { Managed $_ }) | ConvertTo-Json -Depth 8 -Compress
     Stop-Motor
 
     $oldFlag = $env:ARTCRAFT_TEST_PAUSE_AFTER_FIRST
     try {
         $env:ARTCRAFT_TEST_PAUSE_AFTER_FIRST = '1'
-        $testMotor = Start-Process (Join-Path $BaselineRecoveryBin 'craft-server.exe') -ArgumentList ('--data-dir "'+$data+'"') -WindowStyle Hidden -PassThru
+        $testMotor = Start-Process (Join-Path $BaselineRecoveryBin 'craft-server.exe') -ArgumentList ('--data-dir "'+$data+'"') -RedirectStandardError (Join-Path $TestDir 'motor-instrumentado.log') -WindowStyle Hidden -PassThru
     } finally { $env:ARTCRAFT_TEST_PAUSE_AFTER_FIRST = $oldFlag }
-    $null = Wait-Motor '0.8.0'
+    $null = Wait-Motor "$BaselineVersion"
     $finishedId = @(Craft @('jobs','submit','pdf-inspect',$pdf))[0].id
     $finished = Wait-Job $finishedId
     $finishedHash = (Get-FileHash -LiteralPath $finished.artifacts[0].path).Hash
@@ -244,38 +297,18 @@ with sqlite3.connect((source / "inventory.sqlite3").as_uri() + "?mode=ro", uri=T
     if ((Craft @('jobs','show',$queuedId)).state -ne 'queued') { throw 'Falta el trabajo pendiente' }
     Stop-Motor
 
-    Invoke-Msi ('/i "'+$UpgradeMsi+'"') '02-actualizar-0.9.0'
-    $null = Wait-Motor '0.9.0'
+    Invoke-Msi ('/i "'+$UpgradeMsi+'"') "02-actualizar-$UpgradeVersion"
+    $null = Wait-Motor "$UpgradeVersion"
     $resumed = Wait-Job $interruptedId
     $pending = Wait-Job $queuedId
     if ($resumed.recoveries -ne 1 -or $resumed.attempts -ne 2 -or $pending.attempts -ne 1 -or
         $resumed.steps[1].cli -ne $interrupted.steps[1].cli -or
         (Get-FileHash -LiteralPath $resumed.artifacts[0].path).Hash -ne $firstHash -or
         (Get-FileHash -LiteralPath $policyFile).Hash -ne $policy -or
-        (Managed 'pdfcraft' | ConvertTo-Json -Depth 8 -Compress) -ne $pdfBefore) {
+        (@($release.Keys | ForEach-Object { Managed $_ }) | ConvertTo-Json -Depth 8 -Compress) -ne $installationsBefore) {
         throw 'La actualización cambió el inventario, la cola o la configuración'
     }
-    Write-Output "MSI 0.8.0 → 0.9.0 conservó el inventario y la configuración. Reanudado $interruptedId. Pendiente $queuedId."
-
-    if (!$SeedDir) {
-        Stop-Motor
-        $archive = Join-Path $TestDir 'recuperacion.zip'
-        $backup = Craft @('backup','create',$archive)
-        $null = Craft @('backup','verify',$archive)
-        $resolved = (Resolve-Path -LiteralPath $data).Path
-        $lost = Join-Path $TestDir 'Estado perdido'
-        if ($resolved -ne (Join-Path $TestDir 'Datos aislados') -or (Test-Path -LiteralPath $lost)) { throw 'Ruta imprevista de restauración' }
-        Move-Item -LiteralPath $resolved -Destination $lost
-        $null = Craft @('backup','restore',$archive,'--confirm')
-        $starter = Start-Process $launcher -ArgumentList ('start --data-dir "' + $data + '"') -WindowStyle Hidden -PassThru
-        if (!$starter.WaitForExit(30000) -or $starter.ExitCode) { throw 'No se pudo iniciar el almacén restaurado' }
-        $null = Wait-Motor '0.9.0'
-        $after = Craft @('jobs','show',$finishedId)
-        if ((Get-FileHash -LiteralPath $after.artifacts[0].path).Hash -ne $finishedHash -or
-            (Get-FileHash -LiteralPath $policyFile).Hash -ne $policy -or
-            (Managed 'pdfcraft' | ConvertTo-Json -Depth 8 -Compress) -ne $pdfBefore) { throw 'La copia no recuperó el estado anterior' }
-        Write-Output "Restaurados $($backup.files) archivos y el artefacto confirmado de $finishedId."
-    }
+    Write-Output "MSI $BaselineVersion → $UpgradeVersion conservó el inventario y la configuración. Reanudado $interruptedId. Pendiente $queuedId."
 
     $active = Managed 'pdfcraft'
     With-ModifiedExecutable $active.gui { Expect-Failure @('open','pdfcraft') 'SHA-256 del ejecutable incorrecto' }
@@ -289,10 +322,6 @@ with sqlite3.connect((source / "inventory.sqlite3").as_uri() + "?mode=ro", uri=T
     foreach ($row in $release.GetEnumerator()) {
         $app = $row.Key
         $from,$to,$workflow,$inputPath = $row.Value
-        if ($app -notin @('wordcraft','pdfcraft')) {
-            $method = Activate-Package 'install' $app $from
-            Write-Output "Instalación $app ${from}: $method."
-        }
         $source = Activate-Package 'update' $app $to
         $active = Managed $app
         if ($active.version -ne $to -or !$active.cli_sha256 -or !$active.gui_sha256) { throw "Paquete activo incorrecto de $app" }
@@ -306,29 +335,54 @@ with sqlite3.connect((source / "inventory.sqlite3").as_uri() + "?mode=ro", uri=T
         Write-Output "$app $transition, $source. Trabajo $id, $($done.artifacts[0].bytes) bytes."
     }
 
-    foreach ($app in $release.Keys) {
-        $launch = Craft @('open',$app)
-        $opened[$app] = Get-Process -Id $launch.pid
-        $managed = (Managed $app).gui -replace '^\\\\\?\\',''
-        if ($opened[$app].Path -ne $managed) { throw "La ventana no corresponde al inventario de $app" }
-    }
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    $visible = @{}
-    while ($visible.Count -lt $opened.Count -and $watch.Elapsed.TotalSeconds -lt 180) {
-        foreach ($app in $opened.Keys) {
-            if ($visible.ContainsKey($app)) { continue }
-            $p = $opened[$app]
-            $p.Refresh()
-            if (!$p.HasExited -and $p.MainWindowHandle -ne [IntPtr]::Zero -and $p.MainWindowTitle) {
-                $visible[$app] = $true
-                Write-Output "$app abrió la ventana $($p.MainWindowTitle)"
-            }
+    $backupInventory = @(Craft @('list')) | ConvertTo-Json -Depth 8 -Compress
+    Stop-Motor
+    $archive = Join-Path $TestDir 'recuperacion.zip'
+    $backup = Craft @('backup','create',$archive)
+    $null = Craft @('backup','verify',$archive)
+    $resolved = (Resolve-Path -LiteralPath $data).Path
+    $lost = Join-Path $TestDir 'Estado perdido'
+    if ($resolved -ne (Join-Path $TestDir 'Datos aislados') -or (Test-Path -LiteralPath $lost)) { throw 'Ruta imprevista de restauración' }
+    Move-Item -LiteralPath $resolved -Destination $lost
+    $null = Craft @('backup','restore',$archive,'--confirm')
+    $starter = Start-Process $launcher -ArgumentList ('start --data-dir "' + $data + '"') -WindowStyle Hidden -PassThru
+    if (!$starter.WaitForExit(30000) -or $starter.ExitCode) { throw 'No se pudo iniciar el almacén restaurado' }
+    $null = Wait-Motor "$UpgradeVersion"
+    $after = Craft @('jobs','show',$finishedId)
+    $restoredResumed = Craft @('jobs','show',$interruptedId)
+    $restoredPending = Craft @('jobs','show',$queuedId)
+    if ($after.state -ne 'completed' -or $restoredResumed.state -ne 'completed' -or
+        $restoredResumed.recoveries -ne 1 -or $restoredPending.state -ne 'completed' -or
+        (Get-FileHash -LiteralPath $after.artifacts[0].path).Hash -ne $finishedHash -or
+        (Get-FileHash -LiteralPath $policyFile).Hash -ne $policy -or
+        (@(Craft @('list')) | ConvertTo-Json -Depth 8 -Compress) -ne $backupInventory) { throw 'La copia no recuperó el estado anterior' }
+    Write-Output "Restaurados $($backup.files) archivos y el artefacto confirmado de $finishedId."
+
+    if (!$HeadlessOnly) {
+        foreach ($app in $release.Keys) {
+            $launch = Craft @('open',$app)
+            $opened[$app] = Get-Process -Id $launch.pid
+            $managed = (Managed $app).gui -replace '^\\\\\?\\',''
+            if ($opened[$app].Path -ne $managed) { throw "La ventana no corresponde al inventario de $app" }
         }
-        Start-Sleep -Milliseconds 350
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $visible = @{}
+        while ($visible.Count -lt $opened.Count -and $watch.Elapsed.TotalSeconds -lt 180) {
+            foreach ($app in $opened.Keys) {
+                if ($visible.ContainsKey($app)) { continue }
+                $p = $opened[$app]
+                $p.Refresh()
+                if (!$p.HasExited -and $p.MainWindowHandle -ne [IntPtr]::Zero -and $p.MainWindowTitle) {
+                    $visible[$app] = $true
+                    Write-Output "$app abrió la ventana $($p.MainWindowTitle)"
+                }
+            }
+            Start-Sleep -Milliseconds 350
+        }
+        if ($visible.Count -ne 5) { throw "Ventanas sin verificar: $(@($release.Keys | Where-Object { !$visible.ContainsKey($_) }) -join ', ')" }
     }
-    if ($visible.Count -ne 5) { throw "Ventanas sin verificar: $(@($release.Keys | Where-Object { !$visible.ContainsKey($_) }) -join ', ')" }
     $null = Craft @('diagnostics','--out',(Join-Path $TestDir 'diagnostico.json'))
-    Invoke-Msi "/x $upgradeCode" '03-desinstalar-0.9.0'
+    Invoke-Msi "/x $upgradeCode" "03-desinstalar-$UpgradeVersion"
     if ((Test-Path -LiteralPath $ctl) -or !(Test-Path -LiteralPath $policyFile)) { throw 'La desinstalación no dejó los datos intactos' }
     $clean = $true
 } finally {
@@ -337,7 +391,7 @@ with sqlite3.connect((source / "inventory.sqlite3").as_uri() + "?mode=ro", uri=T
     }
     if ($testMotor -and !$testMotor.HasExited) { $testMotor.Kill() }
     if (!$clean) {
-        Invoke-Msi "/x $upgradeCode" 'limpieza-0.9.0' @(0,1605)
-        Invoke-Msi "/x $baselineCode" 'limpieza-0.8.0' @(0,1605)
+        Invoke-Msi "/x $upgradeCode" "limpieza-$UpgradeVersion" @(0,1605)
+        if ($baselineCode) { Invoke-Msi "/x $baselineCode" "limpieza-$BaselineVersion" @(0,1605) }
     }
 }

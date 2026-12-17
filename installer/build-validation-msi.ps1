@@ -2,10 +2,13 @@ param(
     [Parameter(Mandatory)] [string]$WixDir,
     [Parameter(Mandatory)] [string]$BaselineBin,
     [Parameter(Mandatory)] [string]$UpgradeBin,
-    [Parameter(Mandatory)] [string]$OutputDir
+    [Parameter(Mandatory)] [string]$OutputDir,
+    [version]$BaselineVersion = '0.8.0',
+    [version]$UpgradeVersion = '0.9.0'
 )
 
 $ErrorActionPreference = 'Stop'
+if ($UpgradeVersion -le $BaselineVersion) { throw 'La candidata debe superar a la versión base' }
 $WixDir = (Resolve-Path -LiteralPath $WixDir).Path
 $BaselineBin = (Resolve-Path -LiteralPath $BaselineBin).Path
 $UpgradeBin = (Resolve-Path -LiteralPath $UpgradeBin).Path
@@ -32,7 +35,7 @@ if ($authoring.Contains('Name="ArtCraftServer" Type="string"') -or
 }
 $source = Join-Path $OutputDir 'ArtCraftServer-Prueba.wxs'
 Set-Content -LiteralPath $source -Value $authoring -Encoding utf8NoBOM
-$versions = [ordered]@{'0.8.0'=$BaselineBin;'0.9.0'=$UpgradeBin}
+$versions = [ordered]@{"$BaselineVersion"=$BaselineBin;"$UpgradeVersion"=$UpgradeBin}
 foreach($entry in $versions.GetEnumerator()) {
     $version = $entry.Key
     $product = [Guid]::NewGuid()

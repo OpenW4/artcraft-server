@@ -1,4 +1,4 @@
-# ArtCraft Server · Fase 6
+# ArtCraft Server · 0.10.0 RC1
 
 Motor y cliente de terminal para Windows x64. Instalación por usuario con paquetes ZIP y MSI administrados de WordCraft, GridCraft, DeckCraft, PdfCraft y NoteCraft. Funciona con cuenta estándar y reserva el directorio de datos para paquetes administrados.
 
@@ -259,3 +259,23 @@ El IPC sigue limitado a la cuenta de Windows. El motor da cinco segundos a cada 
 Si el perfil ya tiene ArtCraft Server, `installer/build-validation-msi.ps1` crea dos MSI de ensayo con otra familia de actualización, otros GUID de componente, otra entrada de inicio y rutas de registro separadas. Usa `verify-windows-release.ps1 -IsolatedFamily` con esos paquetes. El MSI local de entrega conserva la familia de actualización normal.
 
 El guion usa PdfCraft 0.23.1 como base de la transición de aplicaciones. Para aislar la recuperación del servidor cuando solo está disponible una copia verificada de PdfCraft 0.23.2, indica `-PdfBaseline 0.23.2`. En ese ensayo se revalida PdfCraft durante el recorrido de aplicaciones.
+
+## Candidata y regresión en Windows x64
+
+La [guía de operación](Guia-ArtCraft-Server-0.10.0-rc.1.md) cubre la instalación, la actualización manual y la recuperación. El nombre del MSI local lleva `rc.1`. Windows Installer identifica la versión como `0.10.0`.
+
+El workflow `regression-windows.yml` ejecuta las pruebas Rust, construye la candidata sin firma y prueba un MSI en una instalación nueva. Una ejecución manual con `baseline_commit` habilita la regresión de actualización desde 0.9.0, con las cinco aplicaciones y una cola persistente. Usa el SHA completo de un commit que contenga 0.9.0. El workflow guarda registros de prueba durante siete días.
+
+En Windows x64 con MSVC, Node 22 y WiX, compila los binarios normales y crea los MSI aislados con un checkout o una copia de las fuentes 0.9.0. Usa directorios nuevos de ensayo:
+
+```powershell
+./scripts/build-regression-bin.ps1 -Source . -BinDir C:\qa\rc-bin
+./scripts/build-regression-bin.ps1 -Source C:\qa\fase9 -BinDir C:\qa\base-bin -RecoveryBinDir C:\qa\recovery-bin
+./installer/build-validation-msi.ps1 -WixDir C:\qa\wix -BaselineBin C:\qa\base-bin -UpgradeBin C:\qa\rc-bin -OutputDir C:\qa\msi -BaselineVersion 0.9.0 -UpgradeVersion 0.10.0
+./scripts/get-regression-packages.ps1 -OutputDir C:\qa\packages
+./scripts/verify-windows-release.ps1 -IsolatedFamily -BaselineVersion 0.9.0 -UpgradeVersion 0.10.0 `
+  -BaselineMsi C:\qa\msi\ArtCraftServer-Prueba-0.9.0-x64.msi -UpgradeMsi C:\qa\msi\ArtCraftServer-Prueba-0.10.0-x64.msi `
+  -BaselineRecoveryBin C:\qa\recovery-bin -Packages C:\qa\packages -Fixtures ./scripts/fixtures -TestDir C:\qa\validacion
+```
+
+La prueba completa actualiza el MSI, comprueba la reanudación de la cola, instala y actualiza las cinco aplicaciones, restaura un respaldo con los cinco elementos activos y compara un resultado guardado. `-HeadlessOnly` omite la comprobación de ventanas para el ejecutor CI. `-Smoke` verifica la instalación, el IPC, la restauración de un almacén vacío y el diagnóstico. Con `-BaselineMsi` y `-BaselineVersion`, también comprueba la actualización del servidor en ese recorrido rápido.
