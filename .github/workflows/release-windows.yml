@@ -1,6 +1,9 @@
 name: Publicar MSI de Windows x64
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 concurrency:

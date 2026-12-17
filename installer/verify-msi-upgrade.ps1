@@ -54,8 +54,13 @@ Copy-Item -LiteralPath $Docx -Destination $inputDocx
 function Invoke-Msi([string]$Arguments, [string]$Name, [int[]]$Allowed = @(0)) {
     $log = Join-Path $TestDir "$Name.log"
     $command = "$Arguments /qn REBOOT=ReallySuppress /L*v " + '"' + $log + '"'
-    $process = Start-Process "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $command -WindowStyle Hidden -PassThru
-    if (!$process.WaitForExit(120000)) { throw "MSI agotó el plazo. $log" }
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $process = Start-Process "$env:SystemRoot\System32\msiexec.exe" -ArgumentList $command -WindowStyle Hidden -PassThru
+        if (!$process.WaitForExit(120000)) { throw "MSI agotó el plazo. $log" }
+        if ($process.ExitCode -ne 1618) { break }
+        Start-Sleep -Milliseconds 800
+    } while ($clock.Elapsed.TotalSeconds -lt 120)
     if ($process.ExitCode -notin $Allowed) {
         throw "MSI $Name terminó con $($process.ExitCode). Consulta $log"
     }
@@ -67,7 +72,8 @@ function Craft([string[]]$Arguments) {
     return ($json | Out-String | ConvertFrom-Json)
 }
 function Wait-Motor([string]$Version) {
-    for ($attempt=0; $attempt -lt 150; $attempt++) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.Elapsed.TotalSeconds -lt 150) {
         if (Test-Path -LiteralPath $ctl) {
             $raw = if ($Version -eq '0.5.0') { & $ctl --data-dir $data status 2>$null } else { & $ctl status 2>$null }
             if (!$LASTEXITCODE) {
@@ -274,7 +280,9 @@ try {
 } finally {
     if ($feedProcess -and !$feedProcess.HasExited) { $feedProcess.Kill() }
     if (!$clean) {
-        $null = Invoke-Msi "/x $upgradeCode" 'limpieza-0.6.0' @(0,1605)
-        $null = Invoke-Msi "/x $baselineCode" 'limpieza-0.5.0' @(0,1605)
+        try { $null = Invoke-Msi "/x $upgradeCode" "limpieza-$upgradeVersion" @(0,1605) }
+        catch { Write-Warning $_ }
+        try { $null = Invoke-Msi "/x $baselineCode" "limpieza-$baselineVersion" @(0,1605) }
+        catch { Write-Warning $_ }
     }
 }
