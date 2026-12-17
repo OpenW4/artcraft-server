@@ -3,7 +3,7 @@ name: Regresión de Windows x64
 on:
   pull_request:
   push:
-    branches: [main, 'fase11/candidata-0.10.0']
+    branches: [main]
   workflow_dispatch:
     inputs:
       baseline_commit:

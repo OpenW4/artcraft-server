@@ -56,7 +56,7 @@ Revisa el inventario y los estados de los trabajos. Si la restauración reemplaz
 
 ## Regresión reproducible
 
-El workflow **Regresión de Windows x64** ejecuta formato, Clippy, pruebas Rust, compilación y una prueba MSI de arranque, copia, restauración y desinstalación. En una ejecución manual, proporciona el SHA completo de un commit 0.9.0 del mismo repositorio para activar la actualización real, la recuperación de una cola con trabajos y los cinco flujos sin interfaz gráfica. Esta ruta descarga y verifica los paquetes oficiales del catálogo. Los identificadores de ensayo aíslan la instalación de la familia normal.
+El workflow **Regresión de Windows x64** ejecuta formato, Clippy, pruebas Rust, compilación y una prueba MSI de arranque, copia, restauración y desinstalación. Después comprueba la actualización real desde el commit fijado de 0.9.0, la recuperación de una cola con trabajos y los cinco flujos sin interfaz gráfica. Una ejecución manual admite otro SHA completo de 0.9.0 del mismo repositorio. La regresión descarga y verifica los paquetes oficiales del catálogo. Los identificadores de ensayo aíslan la instalación de la familia normal.
 
 Para probar también las ventanas de las cinco aplicaciones, ejecuta localmente `scripts/verify-windows-release.ps1` con ambos MSI aislados, el motor anterior compilado con `recovery-test`, los paquetes y `scripts/fixtures`. Omite `-HeadlessOnly` en una sesión de escritorio. Consulta `README.md` en las fuentes para los parámetros, incluidos `-Smoke` y el uso de copias verificadas de un ensayo anterior.
 

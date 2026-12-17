@@ -121,3 +121,4 @@ jobs:
           if ($LASTEXITCODE) { throw 'No se pudieron preparar los artefactos del borrador' }
           gh release edit $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --draft=false --latest
           if ($LASTEXITCODE) { throw 'El lanzamiento sigue en borrador' }
+

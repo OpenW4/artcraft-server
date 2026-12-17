@@ -11,9 +11,9 @@ La candidata local usa `0.10.0` como versión de los binarios y del MSI. El nomb
 
 El workflow `regression-windows.yml` usa Windows x64, Rust MSVC, Node 22 y WiX con huella fijada. En cada pull request y cambio a `main` ejecuta formato, Clippy, pruebas Rust y una prueba con Windows Installer. Comprueba el arranque del motor, la política del almacén, la copia, el rechazo de un ZIP inválido, la restauración, el diagnóstico y la desinstalación.
 
-El modo ampliado se activa manualmente indicando el SHA del commit 0.9.0. Compila dos MSI aislados, activa las cinco aplicaciones desde el catálogo, comprueba el inventario y la configuración tras actualizar, reanuda un flujo interrumpido y ejecuta un trabajo pendiente. Comprueba el rechazo de binarios alterados, procesa un archivo con cada aplicación y restaura un respaldo con las cinco instalaciones. El ejecutor de CI prueba las CLI. La comprobación de ventanas está disponible en el mismo guion para una sesión local de escritorio.
+El modo ampliado usa el SHA fijado de 0.9.0. Compila dos MSI aislados, activa las cinco aplicaciones desde el catálogo, comprueba el inventario y la configuración tras actualizar, reanuda un flujo interrumpido y ejecuta un trabajo pendiente. Comprueba el rechazo de binarios alterados, procesa un archivo con cada aplicación y restaura un respaldo con las cinco instalaciones. El ejecutor de CI prueba las CLI. La comprobación de ventanas está disponible en el mismo guion para una sesión local de escritorio.
 
-El workflow forma parte de las fuentes entregadas. La ejecución en GitHub Actions requiere incorporar estos cambios al repositorio y, para la prueba completa, disponer allí de un commit 0.9.0.
+La fase 11 incorporó el workflow a OpenW4/artcraft-server y fijó una referencia de 0.9.0. La primera regresión completa del repositorio pasó en Windows x64. [Ejecución y registros de GitHub Actions](https://github.com/OpenW4/artcraft-server/actions/runs/50118965941)
 
 ## Ejecución local en Windows x64
 

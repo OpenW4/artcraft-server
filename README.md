@@ -264,7 +264,7 @@ El guion usa PdfCraft 0.23.1 como base de la transición de aplicaciones. Para a
 
 La [guía de operación](Guia-ArtCraft-Server-0.10.0-rc.1.md) cubre la instalación, la actualización manual y la recuperación. El nombre del MSI local lleva `rc.1`. Windows Installer identifica la versión como `0.10.0`.
 
-El workflow `regression-windows.yml` ejecuta las pruebas Rust, construye la candidata sin firma y prueba un MSI en una instalación nueva. Una ejecución manual con `baseline_commit` habilita la regresión de actualización desde 0.9.0, con las cinco aplicaciones y una cola persistente. Usa el SHA completo de un commit que contenga 0.9.0. El workflow guarda registros de prueba durante siete días.
+El workflow `regression-windows.yml` ejecuta las pruebas Rust, construye la candidata sin firma y prueba un MSI en una instalación nueva. También ejecuta la regresión completa desde el commit fijado de 0.9.0, con las cinco aplicaciones y una cola persistente. En una ejecución manual se puede indicar otro SHA completo que contenga la misma versión de base mediante `baseline_commit`. El workflow guarda registros de prueba durante siete días.
 
 En Windows x64 con MSVC, Node 22 y WiX, compila los binarios normales y crea los MSI aislados con un checkout o una copia de las fuentes 0.9.0. Usa directorios nuevos de ensayo:
 
