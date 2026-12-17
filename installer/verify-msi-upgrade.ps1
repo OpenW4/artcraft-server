@@ -75,10 +75,14 @@ function Wait-Motor([string]$Version) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($clock.Elapsed.TotalSeconds -lt 150) {
         if (Test-Path -LiteralPath $ctl) {
-            $raw = if ($Version -eq '0.5.0') { & $ctl --data-dir $data status 2>$null } else { & $ctl status 2>$null }
-            if (!$LASTEXITCODE) {
-                $status = $raw | Out-String | ConvertFrom-Json
-                if ($status.version -eq $Version) { return $status }
+            try {
+                $raw = if ($Version -eq '0.5.0') { & $ctl --data-dir $data status 2>$null } else { & $ctl status 2>$null }
+                if (!$LASTEXITCODE) {
+                    $status = $raw | Out-String | ConvertFrom-Json
+                    if ($status.version -eq $Version) { return $status }
+                }
+            } catch [Management.Automation.ApplicationFailedException] {
+                # Windows Installer may be replacing craftctl.exe during this poll.
             }
         }
         Start-Sleep -Milliseconds 200
@@ -119,7 +123,8 @@ function Publish-LocalUpdate([string]$Package, [string]$Hash) {
 }
 function Wait-Rejection([string]$Pattern) {
     $log = Join-Path $data 'msi-maintenance.log'
-    for ($i=0; $i -lt 60; $i++) {
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    while ($clock.Elapsed.TotalSeconds -lt 75) {
         if ((Test-Path -LiteralPath $log) -and (Select-String -Quiet -LiteralPath $log -Pattern $Pattern)) { return }
         Start-Sleep -Milliseconds 500
     }
