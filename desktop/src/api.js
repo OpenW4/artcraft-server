@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
+
+const zipFilter = [{ name: "Copia ArtCraft", extensions: ["zip"] }];
 
 export const api = {
   propose: (prompt) => invoke("assistant_propose", { prompt }),
@@ -10,6 +12,10 @@ export const api = {
   chooseDocx: () => open({ multiple: false, title: "Elegir documento", filters: [{ name: "DOCX", extensions: ["docx"] }] }),
   snapshot: () => invoke("snapshot"),
   start: () => invoke("start_engine"),
+  maintenance: (action, path = null, confirm = false) => invoke("maintenance", { action, path, confirm }),
+  chooseBackup: () => open({ multiple: false, title: "Elegir copia de seguridad", filters: zipFilter }),
+  saveBackup: () => save({ defaultPath: "ArtCraft-Server-copia.zip", filters: zipFilter }),
+  saveDiagnostics: () => save({ defaultPath: "ArtCraft-Server-diagnostico.json", filters: [{ name: "JSON", extensions: ["json"] }] }),
   managePackage: (app, operation, format) => invoke("manage_package", { app, operation, format }),
   submit: (workflow, inputs) => invoke("submit", { workflow, inputs }),
   changeJob: (id, retry) => invoke("change_job", { id, retry }),
@@ -20,5 +26,3 @@ export const api = {
     filters: flow.extension ? [{ name: flow.extension.toUpperCase(), extensions: [flow.extension] }] : undefined,
   }),
 };
-
-

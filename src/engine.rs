@@ -1,6 +1,7 @@
 use crate::{
     catalog::{self, Release, version_key},
     discovery,
+    executable::{lock_verified, package_path, pinned_digest},
 };
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -65,13 +66,23 @@ pub(crate) struct Engine<I, P> {
 }
 
 impl<I: Inventory, P: Packages> Engine<I, P> {
-    pub(crate) fn app_executable(&self, app: &str) -> Result<PathBuf> {
+    pub(crate) fn app_target(&self, app: &str) -> Result<LaunchTarget> {
         let release = self.release(app, None)?;
         let active = self
             .inventory
             .active(&release.app)?
             .context("la aplicación no está instalada por ArtCraft Server")?;
-        fs::canonicalize(&active.gui).context("no se encontró la aplicación instalada")
+        let installed = self.release(app, Some(&active.version))?;
+        ensure!(
+            active.sha256 == installed.digest(active.format),
+            "la instalación no coincide con el catálogo"
+        );
+        Ok(LaunchTarget {
+            app: installed.app.clone(),
+            version: active.version,
+            path: active.gui,
+            sha256: pinned_digest(active.gui_sha256.as_deref())?.into(),
+        })
     }
 
     pub(crate) fn new(inventory: I, packages: P) -> Result<Self> {
@@ -143,6 +154,7 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
             .active(app)?
             .with_context(|| format!("instala {app} con craftctl antes de enviar trabajos"))?;
         ensure!(active.cli.is_file(), "falta la CLI administrada de {app}");
+        pinned_digest(active.cli_sha256.as_deref())?;
         Ok(active)
     }
 
@@ -237,8 +249,28 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
     }
 }
 
+#[derive(Deserialize, Serialize)]
+pub struct LaunchTarget {
+    app: String,
+    version: String,
+    path: PathBuf,
+    sha256: String,
+}
+
+impl LaunchTarget {
+    pub(crate) fn verified(&self, root: &Path) -> Result<(PathBuf, fs::File)> {
+        let release = catalog::releases()?
+            .into_iter()
+            .find(|release| release.app == self.app && release.version == self.version)
+            .context("aplicación fuera del catálogo")?;
+        let path = package_path(&fs::canonicalize(root)?, &release, &self.path, true)?;
+        let guard = lock_verified(&path, Some(&self.sha256))?;
+        Ok((path, guard))
+    }
+}
+
 #[cfg(windows)]
-pub fn launch_app(executable: &Path) -> Result<u32> {
+pub fn launch_app(root: &Path, target: &LaunchTarget) -> Result<u32> {
     use std::{
         io,
         os::windows::io::{FromRawHandle, OwnedHandle},
@@ -246,13 +278,15 @@ pub fn launch_app(executable: &Path) -> Result<u32> {
     };
     use widestring::U16CString;
     use windows_sys::Win32::System::Threading::{
-        CREATE_NEW_PROCESS_GROUP, CreateProcessW, DETACHED_PROCESS, PROCESS_INFORMATION,
-        STARTUPINFOW,
+        CREATE_NEW_PROCESS_GROUP, CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DETACHED_PROCESS,
+        PROCESS_INFORMATION, STARTUPINFOW,
     };
 
+    let (executable, _guard) = target.verified(root)?;
+    let environment = crate::executable::child_environment();
     let parent = executable.parent().context("ruta de aplicación inválida")?;
     let directory = U16CString::from_os_str(parent)?;
-    let application = U16CString::from_os_str(executable)?;
+    let application = U16CString::from_os_str(&executable)?;
     let mut command_line = Vec::with_capacity(application.len() + 3);
     command_line.push(u16::from(b'"'));
     command_line.extend_from_slice(application.as_slice());
@@ -270,8 +304,8 @@ pub fn launch_app(executable: &Path) -> Result<u32> {
             ptr::null(),
             ptr::null(),
             0,
-            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
-            ptr::null(),
+            DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT,
+            environment.as_ptr().cast(),
             directory.as_ptr(),
             &startup,
             &mut process,
@@ -287,11 +321,6 @@ pub fn launch_app(executable: &Path) -> Result<u32> {
 }
 
 #[cfg(not(windows))]
-pub fn launch_app(_: &Path) -> Result<u32> {
+pub fn launch_app(_: &Path, _: &LaunchTarget) -> Result<u32> {
     anyhow::bail!("el lanzador de aplicaciones requiere Windows")
-}
-
-pub(crate) fn prepare_root(path: &Path) -> Result<PathBuf> {
-    fs::create_dir_all(path)?;
-    Ok(fs::canonicalize(path)?)
 }

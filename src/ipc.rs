@@ -1,6 +1,7 @@
 use crate::{
     automation::Automation,
-    engine::{Engine, PackageFormat, prepare_root},
+    data_root::DataRoot,
+    engine::{Engine, PackageFormat},
     jobs::Workflow,
     packages::ManagedPackages,
     queue::Queue,
@@ -12,13 +13,17 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Read, Write},
+    fs,
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
 };
 
 const MAX_MESSAGE: u64 = 1024 * 1024;
 const PROTOCOL: u32 = 1;
+const REQUEST_DEADLINE: Duration = Duration::from_secs(5);
+const RESPONSE_DEADLINE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -27,6 +32,9 @@ pub enum Action {
     Shutdown,
     List,
     AppExecutable {
+        app: String,
+    },
+    AppTarget {
         app: String,
     },
     Dashboard,
@@ -116,8 +124,70 @@ fn endpoint(token: &str) -> String {
     format!("artcraft-server-{digest:x}")
 }
 
-fn read_frame<T: DeserializeOwned>(stream: &mut Stream) -> Result<T> {
+struct TimedReader<'a> {
+    stream: &'a mut Stream,
+    deadline: Instant,
+}
+
+impl Read for TimedReader<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        #[cfg(windows)]
+        {
+            use std::{
+                os::windows::io::{AsHandle, AsRawHandle},
+                ptr,
+            };
+            use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+
+            let Stream::NamedPipe(pipe) = self.stream;
+            loop {
+                if Instant::now() >= self.deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "plazo de lectura IPC agotado",
+                    ));
+                }
+                let mut available = 0;
+                // Each pipe is read by only one thread; PeekNamedPipe does not consume bytes.
+                let result = unsafe {
+                    PeekNamedPipe(
+                        pipe.inner().as_handle().as_raw_handle(),
+                        ptr::null_mut(),
+                        0,
+                        ptr::null_mut(),
+                        &mut available,
+                        ptr::null_mut(),
+                    )
+                };
+                if result == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if available != 0 {
+                    let size = buffer.len().min(available as usize);
+                    return pipe.read(&mut buffer[..size]);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            self.stream.set_recv_timeout(Some(
+                self.deadline.saturating_duration_since(Instant::now()),
+            ))?;
+            self.stream.read(buffer)
+        }
+    }
+}
+
+fn read_frame<T: DeserializeOwned>(stream: &mut Stream, timeout: Duration) -> Result<T> {
     let mut message = Vec::new();
+    let stream = TimedReader {
+        stream,
+        deadline: Instant::now() + timeout,
+    };
     BufReader::new(stream.take(MAX_MESSAGE + 1)).read_until(b'\n', &mut message)?;
     ensure!(
         message.len() as u64 <= MAX_MESSAGE && message.ends_with(b"\n"),
@@ -176,7 +246,8 @@ fn dispatch(
             "jobs": queue.list(50)?,
             "automation": automation.policy(),
         })),
-        Action::AppExecutable { app } => Ok(json!(engine.app_executable(&app)?)),
+        Action::AppExecutable { app } => Ok(json!(engine.app_target(&app)?.verified(root)?.0)),
+        Action::AppTarget { app } => Ok(json!(engine.app_target(&app)?)),
         Action::AutomationPolicy => Ok(automation.policy()),
         Action::AutomationSetRoot { read_root } => automation.set_root(read_root.as_deref()),
         Action::AutomationPreview { input } => automation.preview(
@@ -273,14 +344,12 @@ fn private_pipe(options: ListenerOptions<'_>) -> Result<ListenerOptions<'_>> {
 }
 
 pub fn serve(root: &Path) -> Result<()> {
-    let root = prepare_root(root)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(root.join("server.lock"))?;
-    lock.try_lock()
-        .context("ya hay un motor activo para esta carpeta")?;
+    let data = DataRoot::lock(root)?;
+    let root = data.path.clone();
+    fs::create_dir_all(&root)?;
+    let legacy_lock = data.engine_lock()?;
+    // The worker keeps the locks until process exit even when Shutdown is acknowledged.
+    let locks = Arc::new((data, legacy_lock));
     let mut engine = Engine::new(Store::open(&root)?, ManagedPackages(root.clone()))?;
     let mut secret = [0_u8; 32];
     getrandom::fill(&mut secret)
@@ -293,7 +362,7 @@ pub fn serve(root: &Path) -> Result<()> {
     let listener = options
         .create_sync()
         .context("no se pudo abrir el canal IPC")?;
-    let mut queue = Queue::start(&root)?;
+    let mut queue = Queue::start(&root, locks.clone())?;
     let mut automation = Automation::open(&root)?;
     let mut token_file = tempfile::NamedTempFile::new_in(&root)?;
     token_file.write_all(token.as_bytes())?;
@@ -309,7 +378,7 @@ pub fn serve(root: &Path) -> Result<()> {
     loop {
         let mut stream = listener.accept()?;
         let mut shutdown = false;
-        let reply = read_frame::<Request>(&mut stream).and_then(|request| {
+        let reply = read_frame::<Request>(&mut stream, REQUEST_DEADLINE).and_then(|request| {
             let stopping = matches!(&request.action, Action::Shutdown);
             let result = dispatch(
                 &mut engine,
@@ -338,8 +407,15 @@ pub fn serve(root: &Path) -> Result<()> {
 pub fn request(root: &Path, action: Action) -> Result<Value> {
     let root = fs::canonicalize(root)
         .context("directorio del motor ausente. Ejecuta craft-server primero")?;
-    let token = fs::read_to_string(root.join("ipc.token"))
-        .context("token IPC ausente. Ejecuta craft-server primero")?;
+    let mut token = String::new();
+    fs::File::open(root.join("ipc.token"))
+        .context("token IPC ausente. Ejecuta craft-server primero")?
+        .take(65)
+        .read_to_string(&mut token)?;
+    ensure!(
+        token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "token IPC inválido"
+    );
     let name = endpoint(&token);
     let mut stream = Stream::connect(name.as_str().to_ns_name::<GenericNamespaced>()?)
         .context("motor inaccesible. Comprueba que craft-server esté activo")?;
@@ -351,7 +427,7 @@ pub fn request(root: &Path, action: Action) -> Result<Value> {
             action,
         },
     )?;
-    match read_frame(&mut stream)? {
+    match read_frame(&mut stream, RESPONSE_DEADLINE)? {
         Response::Ok(value) => Ok(value),
         Response::Error(error) => bail!("{error}"),
     }

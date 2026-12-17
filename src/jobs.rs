@@ -76,6 +76,8 @@ pub(crate) struct Step {
     pub version: String,
     pub cli: PathBuf,
     pub package_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

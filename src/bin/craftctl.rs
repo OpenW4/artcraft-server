@@ -24,6 +24,18 @@ struct Options {
 enum Command {
     /// Mostrar versión y directorio del motor.
     Status,
+    /// Detiene el motor y conserva la cola persistente.
+    Stop,
+    /// Guarda inventario, cola, configuración y archivos administrados con el motor detenido.
+    Backup {
+        #[command(subcommand)]
+        operation: Backup,
+    },
+    /// Consulta el estado local y exporta opcionalmente un informe JSON.
+    Diagnostics {
+        #[arg(long, value_name = "JSON")]
+        out: Option<PathBuf>,
+    },
     /// Consultar aplicaciones detectadas y administradas.
     List,
     /// Abre la versión gráfica administrada de una aplicación.
@@ -68,6 +80,20 @@ enum Command {
         /// Verificar y reinstalar el paquete aunque ya esté activo.
         #[arg(long)]
         force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum Backup {
+    /// Crea un archivo ZIP sin sustituir uno existente.
+    Create { archive: PathBuf },
+    /// Verifica la integridad de una copia.
+    Verify { archive: PathBuf },
+    /// Restaura una copia en su directorio original con el motor detenido.
+    Restore {
+        archive: PathBuf,
+        #[arg(long)]
+        confirm: bool,
     },
 }
 
@@ -119,11 +145,33 @@ fn main() -> Result<()> {
     let root = options.data_dir.map(Ok).unwrap_or_else(ipc::default_root)?;
     let action = match options.command {
         Command::Status => Action::Status,
+        Command::Stop => Action::Shutdown,
+        Command::Backup { operation } => {
+            use artcraft_server::backup;
+            let result = match operation {
+                Backup::Create { archive } => {
+                    serde_json::to_value(backup::create(&root, &archive)?)?
+                }
+                Backup::Verify { archive } => serde_json::to_value(backup::verify(&archive)?)?,
+                Backup::Restore { archive, confirm } => {
+                    serde_json::to_value(backup::restore(&root, &archive, confirm)?)?
+                }
+            };
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            return Ok(());
+        }
+        Command::Diagnostics { out } => {
+            let report = artcraft_server::diagnostics::collect(&root);
+            if let Some(path) = out {
+                artcraft_server::diagnostics::export_report(&report, &path)?;
+            }
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            return Ok(());
+        }
         Command::List => Action::List,
         Command::Open { app } => {
-            let path = ipc::request(&root, Action::AppExecutable { app })?;
-            let path: PathBuf = serde_json::from_value(path)?;
-            let pid = artcraft_server::engine::launch_app(&path)?;
+            let target = ipc::request(&root, Action::AppTarget { app })?;
+            let pid = artcraft_server::engine::launch_app(&root, &serde_json::from_value(target)?)?;
             println!("{}", serde_json::json!({"pid": pid}));
             return Ok(());
         }

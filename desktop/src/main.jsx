@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { AssistantView } from "./assistant";
 import { api } from "./api";
 import { LiveSummary, Status, applications, workflows } from "./design";
+import { MaintenanceView } from "./maintenance";
 import { ApplicationsView, FlowsView, JobsView } from "./jobs";
 import "./style.css";
 
@@ -19,7 +20,7 @@ const descriptions = {
   jobs: "Consulta el avance y los resultados de tus ejecuciones locales.",
   apps: "Administra los paquetes x64 que utiliza el motor.",
   flows: "Elige qué procesar y el formato que quieres obtener.",
-  diagnostics: "Consulta la conexión y el directorio de datos del motor.",
+  diagnostics: "Consulta el estado del motor y administra sus copias de seguridad.",
 };
 
 function useDashboard() {
@@ -142,9 +143,10 @@ function Desktop() {
             finally { setPackageTask(null); }
           })} />}
         {page === "flows" && <FlowsView connected={connected && !busy} begin={setNewFlow} />}
-        {page === "diagnostics" && <section className="panel diagnostics">
-          <dl><dt>Conexión</dt><dd>{connection.message}</dd><dt>Versión del motor</dt><dd>{snapshot?.version ?? "—"}</dd><dt>Proceso del motor</dt><dd>{snapshot?.pid ?? "—"}</dd><dt>Directorio de datos</dt><dd className="mono">{snapshot?.root ?? "—"}</dd><dt>Última actualización</dt><dd>{lastSync?.toLocaleTimeString("es-MX") ?? "—"}</dd></dl>
-        </section>}
+        {page === "diagnostics" && <MaintenanceView
+          snapshot={snapshot} connection={connection} connected={connected}
+          lastSync={lastSync} busy={busy} command={command}
+        />}
       </div>
       <footer className="main-footer"><span>ArtCraft Server</span><span>{connected ? "Actualización automática" : "Seguimiento en espera"}</span></footer>
     </main>
@@ -153,7 +155,3 @@ function Desktop() {
 }
 
 createRoot(document.getElementById("root")).render(<Desktop />);
-
-
-
-

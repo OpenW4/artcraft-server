@@ -1,4 +1,8 @@
+pub mod backup;
+pub mod data_root;
+pub mod diagnostics;
 pub mod engine;
+mod executable;
 pub mod ipc;
 
 mod catalog;

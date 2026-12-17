@@ -1,0 +1,84 @@
+name: Regresión de Windows x64
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      baseline_commit:
+        description: SHA completo del commit de ArtCraft Server 0.9.0 para la regresión completa
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  REGRESSION_BASELINE: ${{ inputs.baseline_commit || 'd857e0308a111ea33218ecd85544d5d4cbbb64f7' }}
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Preparar Rust y WiX
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy
+          rustup default stable-x86_64-pc-windows-msvc
+          $zip = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
+          Invoke-WebRequest 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip).Hash -ne '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31') { throw 'SHA-256 inesperado de WiX' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'wix')
+      - name: Ejecutar pruebas y compilar la candidata
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path desktop/src-tauri/Cargo.toml -- --check
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked --all-features
+          ./scripts/build-regression-bin.ps1 -Source . -BinDir (Join-Path $env:RUNNER_TEMP 'candidate-bin')
+          $msi = Join-Path $env:RUNNER_TEMP 'candidate/ArtCraftServer-0.10.0-rc.1-x64-local.msi'
+          ./installer/build-msi.ps1 -WixDir (Join-Path $env:RUNNER_TEMP 'wix') -BinDir (Join-Path $env:RUNNER_TEMP 'candidate-bin') -Output $msi -Version 0.10.0
+          ./scripts/verify-windows-release.ps1 -Smoke -UpgradeMsi $msi -UpgradeVersion 0.10.0 -TestDir (Join-Path $env:RUNNER_TEMP 'smoke')
+      - name: Validar referencia de regresión completa
+        run: |
+          if ($env:REGRESSION_BASELINE -notmatch '^[a-fA-F0-9]{40}$') { throw 'Usa el SHA completo de 0.9.0' }
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.REGRESSION_BASELINE }}
+          path: baseline
+          persist-credentials: false
+      - name: Probar actualización, recuperación y las cinco CLI
+        run: |
+          $temp = $env:RUNNER_TEMP
+          $baseline = Join-Path $temp 'baseline-bin'
+          $recovery = Join-Path $temp 'recovery-bin'
+          $family = Join-Path $temp 'isolated-msi'
+          ./scripts/build-regression-bin.ps1 -Source baseline -BinDir $baseline -RecoveryBinDir $recovery
+          if ((& (Join-Path $baseline 'craft-server.exe') --version) -ne 'craft-server 0.9.0') { throw 'La referencia debe contener 0.9.0' }
+          ./installer/build-validation-msi.ps1 -WixDir (Join-Path $temp 'wix') -BaselineBin $baseline -UpgradeBin (Join-Path $temp 'candidate-bin') -OutputDir $family -BaselineVersion 0.9.0 -UpgradeVersion 0.10.0
+          $packages = Join-Path $temp 'packages'
+          ./scripts/get-regression-packages.ps1 -OutputDir $packages
+          ./scripts/verify-windows-release.ps1 -HeadlessOnly -IsolatedFamily -BaselineVersion 0.9.0 -UpgradeVersion 0.10.0 -BaselineMsi (Join-Path $family 'ArtCraftServer-Prueba-0.9.0-x64.msi') -UpgradeMsi (Join-Path $family 'ArtCraftServer-Prueba-0.10.0-x64.msi') -BaselineRecoveryBin $recovery -Packages $packages -Fixtures ./scripts/fixtures -TestDir (Join-Path $temp 'integration')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: evidencia-regresion-windows-x64
+          path: |
+            ${{ runner.temp }}/smoke/*.log
+            ${{ runner.temp }}/smoke/diagnostico.json
+            ${{ runner.temp }}/integration/*.log
+            ${{ runner.temp }}/integration/diagnostico.json
+          if-no-files-found: warn
+          retention-days: 7

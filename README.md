@@ -1,4 +1,4 @@
-# ArtCraft Server · Fase 6
+# ArtCraft Server · 0.10.0 RC1
 
 Motor y cliente de terminal para Windows x64. Instalación por usuario con paquetes ZIP y MSI administrados de WordCraft, GridCraft, DeckCraft, PdfCraft y NoteCraft. Funciona con cuenta estándar y reserva el directorio de datos para paquetes administrados.
 
@@ -223,3 +223,59 @@ El MSI 0.6.0 requiere una primera actualización manual a un MSI 0.7.x generado 
 ### Ensayo de actualización automática
 
 Conserva dos versiones crecientes en MSI de la misma familia. Compila la base con las características `recovery-test,update-test`, `ARTCRAFT_UPDATE_FEED=http://127.0.0.1:47853/latest-x64.json` y `ARTCRAFT_UPDATE_SIGNERS` con la huella SHA-256 del certificado temporal. Genera la versión candidata normal, guarda una copia sin firma y firma otra con el certificado de ensayo que Windows debe reconocer en ese perfil de prueba. Ejecuta `installer/verify-msi-upgrade.ps1` con ambas versiones, `-UnsignedMsi`, los documentos de prueba, el inventario y un directorio vacío. Usa `-Csv`, `-Deck` y `-Notes` para verificar que cada aplicación abra una ventana y genere un resultado con un flujo real. El actualizador descarga desde un servidor local de prueba antes de aplicar el MSI candidato. Las compilaciones de distribución omiten ambas características de ensayo.
+
+## Copias de seguridad y diagnóstico
+
+En **Diagnóstico**, detén el motor, elige **Crear copia** y guarda el ZIP fuera del directorio de datos. Para restaurar, elige y verifica el ZIP y pulsa **Confirmar restauración**. Inicia el motor después para que la cola recupere los trabajos desde el último paso confirmado.
+
+```powershell
+.\craftctl.exe stop
+.\craftctl.exe backup create 'D:\copias\ArtCraft-Server.zip'
+.\craftctl.exe backup verify 'D:\copias\ArtCraft-Server.zip'
+.\craftctl.exe backup restore 'D:\copias\ArtCraft-Server.zip' --confirm
+.\craftctl.exe diagnostics --out 'D:\copias\diagnostico.json'
+```
+
+La copia guarda las bases SQLite, las versiones y archivos administrados en el almacén, las entradas y salidas de los trabajos, el permiso de lectura de automatización y la pausa de actualizaciones. Se usa la API de copias de SQLite para conservar su estado confirmado, incluso si la cola usaba WAL. El ZIP transporta documentos y binarios sin cifrado. Conserva las copias en una ubicación de confianza. El permiso de lectura conserva su ruta, y los documentos externos y las credenciales entregadas mediante variables de entorno se respaldan por separado. [API de copia de SQLite](https://www.sqlite.org/backup.html)
+
+La restauración usa el directorio original para que sigan funcionando las rutas absolutas de las versiones fijadas y los artefactos. Antes de activar el estado restaurado, comprueba los SHA-256 de los archivos y la integridad de las bases SQLite. Los hash detectan daños en el ZIP. Restaura archivos de copia de origen conocido. Si existía un almacén, queda conservado junto al directorio original y se informa de su ruta.
+
+El diagnóstico recoge la conexión, arquitectura, integridad de las bases, disponibilidad de ejecutables y recuentos de trabajos. Su JSON omite rutas, tokens, nombres de documentos y logs. El panel exporta el mismo informe que la CLI.
+
+El guion `scripts/verify-backup.ps1` reproduce la validación x64 con paquetes oficiales, un DOCX y un PDF de prueba. Usa una compilación separada con la característica `recovery-test` para detener el flujo WordCraft → PdfCraft después del primer resultado confirmado.
+
+El parámetro `-SeedDir` permite usar el inventario de una instalación de ensayo anterior. El guion prepara los ejecutables de ese inventario dentro de su carpeta de prueba y ajusta allí las rutas. La opción `-Packages` realiza una instalación nueva desde paquetes oficiales.
+
+## Seguridad en Windows
+
+ArtCraft Server comprueba el SHA-256 del paquete al instalarlo y conserva la huella de cada ejecutable. Al abrir una aplicación verifica el ejecutable gráfico activo del inventario y su huella. Para la cola fija la huella de la CLI al encolar y la comprueba justo antes de ejecutarla. Las rutas se limitan al directorio de paquetes de la aplicación y versión correspondiente. Windows mantiene el archivo verificado abierto sin permitir escrituras ni sustituciones durante el arranque. Las aplicaciones y adaptadores no reciben las variables de credenciales del asistente o de GitHub. [Apertura de archivos y modos de uso compartido en Windows](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+
+Los trabajos existentes recuperan la huella del recibo de su binario exacto. Si una instalación antigua carece de huellas, reinstala la versión desde el paquete oficial con `craftctl install <app> --version <versión> --force`. Un trabajo antiguo cuya ruta fijada carece de un recibo verificable debe enviarse de nuevo después de instalar un paquete verificado. Los hashes se apoyan en el catálogo y en el inventario de la cuenta que ejecuta el motor.
+
+El IPC sigue limitado a la cuenta de Windows. El motor da cinco segundos a cada solicitud para completar su trama y comprueba el tamaño del token antes de conectarse. El canal de actualizaciones solo acepta el archivo MSI de la versión declarada en una publicación del repositorio configurado. Mantiene las comprobaciones de SHA-256, Authenticode, certificado autorizado, identidad MSI y versión. [Seguridad de canalizaciones con nombre en Windows](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
+
+`scripts/verify-windows-release.ps1` prueba la instalación local y actualización del MSI sin publicar artefactos. Con `-Packages` usa archivos ZIP oficiales. Con `-SeedDir` reutiliza las instalaciones de un ensayo anterior, vuelve a verificar las versiones retenidas y usa una descarga local cuando el ZIP original está disponible. El motor de recuperación 0.8.0 se compila con `recovery-test` para dejar un flujo pendiente durante la actualización a 0.9.0.
+
+Si el perfil ya tiene ArtCraft Server, `installer/build-validation-msi.ps1` crea dos MSI de ensayo con otra familia de actualización, otros GUID de componente, otra entrada de inicio y rutas de registro separadas. Usa `verify-windows-release.ps1 -IsolatedFamily` con esos paquetes. El MSI local de entrega conserva la familia de actualización normal.
+
+El guion usa PdfCraft 0.23.1 como base de la transición de aplicaciones. Para aislar la recuperación del servidor cuando solo está disponible una copia verificada de PdfCraft 0.23.2, indica `-PdfBaseline 0.23.2`. En ese ensayo se revalida PdfCraft durante el recorrido de aplicaciones.
+
+## Candidata y regresión en Windows x64
+
+La [guía de operación](Guia-ArtCraft-Server-0.10.0-rc.1.md) cubre la instalación, la actualización manual y la recuperación. El nombre del MSI local lleva `rc.1`. Windows Installer identifica la versión como `0.10.0`.
+
+El workflow `regression-windows.yml` ejecuta las pruebas Rust, construye la candidata sin firma y prueba un MSI en una instalación nueva. También ejecuta la regresión completa desde el commit fijado de 0.9.0, con las cinco aplicaciones y una cola persistente. En una ejecución manual se puede indicar otro SHA completo que contenga la misma versión de base mediante `baseline_commit`. El workflow guarda registros de prueba durante siete días.
+
+En Windows x64 con MSVC, Node 22 y WiX, compila los binarios normales y crea los MSI aislados con un checkout o una copia de las fuentes 0.9.0. Usa directorios nuevos de ensayo:
+
+```powershell
+./scripts/build-regression-bin.ps1 -Source . -BinDir C:\qa\rc-bin
+./scripts/build-regression-bin.ps1 -Source C:\qa\fase9 -BinDir C:\qa\base-bin -RecoveryBinDir C:\qa\recovery-bin
+./installer/build-validation-msi.ps1 -WixDir C:\qa\wix -BaselineBin C:\qa\base-bin -UpgradeBin C:\qa\rc-bin -OutputDir C:\qa\msi -BaselineVersion 0.9.0 -UpgradeVersion 0.10.0
+./scripts/get-regression-packages.ps1 -OutputDir C:\qa\packages
+./scripts/verify-windows-release.ps1 -IsolatedFamily -BaselineVersion 0.9.0 -UpgradeVersion 0.10.0 `
+  -BaselineMsi C:\qa\msi\ArtCraftServer-Prueba-0.9.0-x64.msi -UpgradeMsi C:\qa\msi\ArtCraftServer-Prueba-0.10.0-x64.msi `
+  -BaselineRecoveryBin C:\qa\recovery-bin -Packages C:\qa\packages -Fixtures ./scripts/fixtures -TestDir C:\qa\validacion
+```
+
+La prueba completa actualiza el MSI, comprueba la reanudación de la cola, instala y actualiza las cinco aplicaciones, restaura un respaldo con los cinco elementos activos y compara un resultado guardado. `-HeadlessOnly` omite la comprobación de ventanas para el ejecutor CI. `-Smoke` verifica la instalación, el IPC, la restauración de un almacén vacío y el diagnóstico. Con `-BaselineMsi` y `-BaselineVersion`, también comprueba la actualización del servidor en ese recorrido rápido.

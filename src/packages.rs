@@ -1,6 +1,7 @@
 use crate::{
     catalog::Release,
     engine::{Installation, PackageFormat, Packages},
+    executable::{hash_file, lock_verified, managed_directory, package_path, scrub_command},
     msi,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -38,20 +39,15 @@ impl Packages for ManagedPackages {
                 && installation.sha256 == release.digest(installation.format),
             "la instalación no coincide con el catálogo"
         );
-        for (path, expected) in [
-            (&installation.cli, &installation.cli_sha256),
-            (&installation.gui, &installation.gui_sha256),
-        ] {
-            ensure!(path.is_file(), "falta el ejecutable {}", path.display());
-            if let Some(expected) = expected {
-                ensure!(
-                    &hash_file(path)? == expected,
-                    "SHA-256 del ejecutable incorrecto: {}",
-                    path.display()
-                );
-            }
-        }
-        verify_cli(&installation.cli, release)
+        let cli = package_path(&self.0, release, &installation.cli, false)?;
+        let gui = package_path(&self.0, release, &installation.gui, true)?;
+        ensure!(
+            cli.parent() == gui.parent(),
+            "los ejecutables corresponden a paquetes distintos"
+        );
+        let _cli = lock_verified(&cli, installation.cli_sha256.as_deref())?;
+        let _gui = lock_verified(&gui, installation.gui_sha256.as_deref())?;
+        verify_cli(&cli, release)
     }
 }
 
@@ -61,8 +57,7 @@ fn install(
     format: PackageFormat,
     source: Option<&Path>,
 ) -> Result<Installation> {
-    let archives = root.join("downloads");
-    fs::create_dir_all(&archives)?;
+    let archives = managed_directory(root, &["downloads"])?;
     let temporary = tempfile::tempdir_in(&archives)?;
     let archive = temporary.path().join(release.asset(format));
     match source {
@@ -91,11 +86,7 @@ fn install(
     );
     file.seek(SeekFrom::Start(0))?;
 
-    let versions = root
-        .join("packages")
-        .join(&release.app)
-        .join(&release.version);
-    fs::create_dir_all(&versions)?;
+    let versions = managed_directory(root, &["packages", &release.app, &release.version])?;
     let stage = tempfile::Builder::new()
         .prefix("package-")
         .tempdir_in(&versions)?;
@@ -103,8 +94,7 @@ fn install(
         PackageFormat::Zip => unpack(file, stage.path(), release)?,
         PackageFormat::Msi => {
             drop(file);
-            let logs = root.join("msi-logs");
-            fs::create_dir_all(&logs)?;
+            let logs = managed_directory(root, &["msi-logs"])?;
             let log = tempfile::Builder::new()
                 .prefix(&release.app)
                 .suffix(".log")
@@ -126,12 +116,6 @@ fn install(
         cli,
         gui,
     })
-}
-
-fn hash_file(path: &Path) -> Result<String> {
-    let mut hasher = Sha256::new();
-    io::copy(&mut File::open(path)?, &mut Sha256Writer(&mut hasher))?;
-    Ok(format!("{:x}", hasher.finalize()))
 }
 
 struct Sha256Writer<'a>(&'a mut Sha256);
@@ -258,7 +242,9 @@ fn unpack(file: File, destination: &Path, release: &Release) -> Result<(PathBuf,
 
 fn verify_cli(cli: &Path, release: &Release) -> Result<()> {
     let mut log = tempfile::tempfile()?;
-    let mut child = Command::new(cli)
+    let mut command = Command::new(cli);
+    scrub_command(&mut command);
+    let mut child = command
         .arg("--version")
         .current_dir(cli.parent().context("ruta CLI inválida")?)
         .stdin(Stdio::null())

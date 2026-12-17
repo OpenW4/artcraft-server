@@ -9,7 +9,7 @@ use artcraft_server::{
 };
 use serde_json::Value;
 use std::{
-    env, fs,
+    env,
     fs::OpenOptions,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -82,10 +82,14 @@ async fn manage_package(
         },
         "rollback" => Action::Rollback { app, version: None },
         "open" => {
-            let path = request(state.root.clone(), Action::AppExecutable { app }).await?;
-            let path: PathBuf = serde_json::from_value(path).map_err(|error| error.to_string())?;
-            let pid =
-                artcraft_server::engine::launch_app(&path).map_err(|error| format!("{error:#}"))?;
+            let root = state.root.clone();
+            let target = request(root.clone(), Action::AppTarget { app }).await?;
+            let target = serde_json::from_value(target).map_err(|error| error.to_string())?;
+            let pid = blocking(move || {
+                artcraft_server::engine::launch_app(&root, &target)
+                    .map_err(|error| format!("{error:#}"))
+            })
+            .await?;
             return Ok(serde_json::json!({"pid": pid}));
         }
         _ => return Err("Operación de paquetes inválida.".into()),
@@ -99,11 +103,58 @@ async fn start_engine(state: State<'_, Desktop>) -> CommandResult<Value> {
     blocking(move || start(&root)).await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Maintenance {
+    Stop,
+    Backup,
+    Verify,
+    Restore,
+    Diagnostics,
+}
+
+#[tauri::command]
+async fn maintenance(
+    state: State<'_, Desktop>,
+    action: Maintenance,
+    path: Option<PathBuf>,
+    confirm: bool,
+) -> CommandResult<Value> {
+    use artcraft_server::{backup, diagnostics};
+    let root = state.root.clone();
+    blocking(move || {
+        let task = || -> anyhow::Result<Value> {
+            let archive = || {
+                path.as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("elige un archivo de copia"))
+            };
+            Ok(match action {
+                Maintenance::Stop => ipc::request(&root, Action::Shutdown)?,
+                Maintenance::Backup => serde_json::to_value(backup::create(&root, archive()?)?)?,
+                Maintenance::Verify => serde_json::to_value(backup::verify(archive()?)?)?,
+                Maintenance::Restore => {
+                    serde_json::to_value(backup::restore(&root, archive()?, confirm)?)?
+                }
+                Maintenance::Diagnostics => {
+                    let report = diagnostics::collect(&root);
+                    if let Some(path) = path.as_deref() {
+                        diagnostics::export_report(&report, path)?;
+                    }
+                    report
+                }
+            })
+        };
+        task().map_err(|error| format!("{error:#}"))
+    })
+    .await
+}
+
 fn start(root: &Path) -> CommandResult<Value> {
     if let Ok(snapshot) = ipc::request(root, Action::Dashboard) {
         return Ok(snapshot);
     }
-    fs::create_dir_all(root).map_err(|error| error.to_string())?;
+    artcraft_server::data_root::prepare_launch_directory(root)
+        .map_err(|error| format!("{error:#}"))?;
     let executable = env::current_exe()
         .map_err(|error| error.to_string())?
         .with_file_name("craft-server.exe");
@@ -206,6 +257,7 @@ fn main() {
             change_job,
             manage_package,
             start_engine,
+            maintenance,
             assistant_propose,
             assistant_scope,
             assistant_preview,
