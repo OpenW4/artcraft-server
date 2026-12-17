@@ -119,6 +119,3 @@ export function FlowsView({ connected, begin }) {
     <button className="secondary" disabled={!connected} onClick={() => begin(flow.id)}>Usar flujo</button>
   </section>)}</div>;
 }
-
-
-

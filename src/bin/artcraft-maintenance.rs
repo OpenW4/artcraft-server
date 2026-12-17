@@ -86,7 +86,7 @@ fn bounded(root: &Path, action: Action) -> Result<serde_json::Value> {
 }
 
 fn start(options: &Instance) -> Result<()> {
-    fs::create_dir_all(&options.data_dir)?;
+    artcraft_server::data_root::prepare_launch_directory(&options.data_dir)?;
     if bounded(&options.data_dir, Action::Status).is_ok() {
         return Ok(());
     }

@@ -156,3 +156,7 @@ dialog .secondary { justify-self: start; }
 .package-choice { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; font-size: 12px; color: var(--muted); }
 .package-choice select { padding: 5px; border: 1px solid var(--line); border-radius: 7px; color: #234840; background: #fff; }
 .package-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: auto; }
+
+.maintenance-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.maintenance-report { margin-top: 16px !important; }
+.maintenance-report dd { overflow-wrap: anywhere; }

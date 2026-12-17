@@ -82,4 +82,3 @@ $hash = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant
     size = (Get-Item -LiteralPath $msi).Length
 } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $OutputDir 'latest-x64.json') -Encoding utf8NoBOM
 "$hash *$name" | Set-Content -LiteralPath (Join-Path $OutputDir "$name.sha256") -Encoding ascii
-

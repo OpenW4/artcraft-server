@@ -1,4 +1,5 @@
 use crate::{
+    executable::scrub_command,
     jobs::{Operation, Step},
     process_group::ProcessGroup,
 };
@@ -22,16 +23,11 @@ impl Headless {
     pub(crate) fn run(
         &self,
         step: &Step,
+        cli: &Path,
         input: &Path,
         work: &Path,
         mut cancelled: impl FnMut() -> Result<bool>,
     ) -> Result<PathBuf> {
-        ensure!(
-            step.cli.is_file(),
-            "falta la CLI fijada de {} {}",
-            step.operation.app(),
-            step.version
-        );
         ensure!(input.exists(), "falta la entrada o un artefacto confirmado");
         let output = work.join(step.operation.output_name());
         let result_from_stdout = matches!(
@@ -44,7 +40,8 @@ impl Headless {
             work.join("stdout.log")
         };
         let stderr = work.join("stderr.log");
-        let mut command = Command::new(&step.cli);
+        let mut command = Command::new(cli);
+        scrub_command(&mut command);
         match step.operation {
             Operation::WordToPdf => {
                 command

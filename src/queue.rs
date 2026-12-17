@@ -1,14 +1,19 @@
 use crate::{
-    engine::Installation,
+    catalog::{self, PackageFormat, Release},
+    data_root::DataRoot,
+    engine::{Installation, Inventory},
+    executable::{lock_verified, package_path},
     headless::Headless,
     job_store::JobStore,
     jobs::{Artifact, Job, Step, Workflow, validate_batch},
     snapshot::{Budget, copy_input},
+    store::Store,
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
-    fs,
+    fs::{self, File},
     path::{Path, PathBuf},
+    sync::Arc,
     thread,
     time::Duration,
 };
@@ -19,19 +24,26 @@ pub(crate) struct Queue {
 }
 
 impl Queue {
-    pub(crate) fn start(root: &Path) -> Result<Self> {
+    pub(crate) fn start(root: &Path, locks: Arc<(DataRoot, File)>) -> Result<Self> {
         let jobs = root.join("jobs");
         fs::create_dir_all(&jobs)?;
         let store = JobStore::open(root)?;
         let worker_store = JobStore::open(root)?;
+        let inventory = Store::open(root)?;
+        let releases = catalog::releases()?;
         store.recover()?;
         let worker_root = jobs.clone();
+        let state_root = root.to_owned();
         thread::Builder::new()
             .name("headless-worker".into())
             .spawn(move || {
+                let _locks = locks;
                 Worker {
                     root: worker_root,
+                    state_root,
                     store: worker_store,
+                    inventory,
+                    releases,
                     adapter: Headless,
                 }
                 .run();
@@ -57,6 +69,7 @@ impl Queue {
                     version: app.version,
                     cli: app.cli,
                     package_sha256: app.sha256,
+                    cli_sha256: app.cli_sha256,
                 })
             })
             .collect::<Result<_>>()?;
@@ -106,7 +119,10 @@ impl Queue {
 
 struct Worker {
     root: PathBuf,
+    state_root: PathBuf,
     store: JobStore,
+    inventory: Store,
+    releases: Vec<Release>,
     adapter: Headless,
 }
 
@@ -151,12 +167,15 @@ impl Worker {
             let Some(attempt) = self.store.start_step(&job.id)? else {
                 bail!("trabajo cancelado")
             };
+            let (cli, _lease) = self.executable(step)?;
             let work = tempfile::Builder::new()
                 .prefix(&format!("step-{}-", index + 1))
                 .tempdir_in(&directory)?;
             let path = self
                 .adapter
-                .run(step, input, work.path(), || self.store.cancelled(&job.id))
+                .run(step, &cli, input, work.path(), || {
+                    self.store.cancelled(&job.id)
+                })
                 .with_context(|| {
                     format!(
                         "paso {}: {} {}",
@@ -194,5 +213,40 @@ impl Worker {
             }
         }
         Ok(())
+    }
+
+    fn executable(&self, step: &Step) -> Result<(PathBuf, File)> {
+        let release = self
+            .releases
+            .iter()
+            .find(|release| {
+                release.app == step.operation.app()
+                    && release.version == step.version
+                    && [PackageFormat::Zip, PackageFormat::Msi]
+                        .iter()
+                        .any(|&format| release.digest(format) == step.package_sha256)
+            })
+            .context("el paso no coincide con el catálogo de paquetes")?;
+        let path = package_path(&self.state_root, release, &step.cli, false)?;
+        let previous_digest;
+        let expected = if let Some(digest) = &step.cli_sha256 {
+            Some(digest.as_str())
+        } else {
+            // Older jobs may use a verified receipt for the same version and binary.
+            previous_digest = self
+                .inventory
+                .history(&release.app)?
+                .into_iter()
+                .find(|entry| {
+                    entry.cli == step.cli
+                        && entry.version == step.version
+                        && entry.sha256 == step.package_sha256
+                        && entry.cli_sha256.is_some()
+                })
+                .and_then(|entry| entry.cli_sha256);
+            previous_digest.as_deref()
+        };
+        let file = lock_verified(&path, expected)?;
+        Ok((path, file))
     }
 }

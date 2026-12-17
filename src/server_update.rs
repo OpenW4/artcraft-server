@@ -96,6 +96,55 @@ fn version(value: &str) -> Result<[u16; 3]> {
     Ok(parts)
 }
 
+fn validate_asset_url(feed: &str, release: &Release) -> Result<()> {
+    #[cfg(feature = "update-test")]
+    if feed.starts_with("http://127.0.0.1:") {
+        let origin = feed
+            .strip_suffix("/latest-x64.json")
+            .context("canal de prueba inválido")?;
+        let asset = release
+            .url
+            .strip_prefix(origin)
+            .and_then(|path| path.strip_prefix('/'))
+            .context("el MSI de prueba queda fuera del canal")?;
+        ensure!(
+            asset.ends_with(".msi")
+                && asset
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_')),
+            "nombre de MSI de prueba inválido"
+        );
+        return Ok(());
+    }
+    let repository = feed
+        .strip_prefix("https://github.com/")
+        .and_then(|url| url.strip_suffix("/releases/latest/download/latest-x64.json"))
+        .context("canal de actualizaciones de GitHub inválido")?;
+    let mut segments = repository.split('/');
+    let valid = |part: &str| {
+        !part.is_empty()
+            && !matches!(part, "." | "..")
+            && part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+    };
+    ensure!(
+        segments.next().is_some_and(valid)
+            && segments.next().is_some_and(valid)
+            && segments.next().is_none(),
+        "repositorio del canal inválido"
+    );
+    let expected = format!(
+        "https://github.com/{repository}/releases/download/v{version}/ArtCraftServer-{version}-x64.msi",
+        version = release.version
+    );
+    ensure!(
+        release.url == expected,
+        "el MSI no pertenece a la publicación esperada del canal"
+    );
+    Ok(())
+}
+
 fn verify(path: &Path, release: &Release, pins: &str) -> Result<()> {
     ensure!(
         fs::metadata(path)?.len() == release.size,
@@ -241,6 +290,7 @@ pub fn check(root: &Path, engine: &Path) -> Result<()> {
     if version(&release.version)? <= version(env!("CARGO_PKG_VERSION"))? {
         return Ok(());
     }
+    validate_asset_url(feed, &release)?;
     ensure!(
         (1..=256 * 1024 * 1024).contains(&release.size),
         "tamaño de manifiesto inválido"
@@ -270,4 +320,28 @@ pub fn check(root: &Path, engine: &Path) -> Result<()> {
         log.display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_msi_must_match_the_repository_version_and_asset() {
+        let feed = "https://github.com/example/artcraft/releases/latest/download/latest-x64.json";
+        let mut release = Release {
+            version: "0.9.0".into(),
+            url: "https://github.com/example/artcraft/releases/download/v0.9.0/ArtCraftServer-0.9.0-x64.msi".into(),
+            sha256: String::new(),
+            size: 1,
+        };
+        assert!(validate_asset_url(feed, &release).is_ok());
+        release.url = release.url.replace("example/artcraft", "example/other");
+        assert!(validate_asset_url(feed, &release).is_err());
+        release.url = release
+            .url
+            .replace("example/other", "example/artcraft")
+            .replace("v0.9.0", "v0.8.0");
+        assert!(validate_asset_url(feed, &release).is_err());
+    }
 }

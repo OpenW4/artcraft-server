@@ -2,7 +2,7 @@ param(
     [Parameter(Mandatory)] [string]$WixDir,
     [Parameter(Mandatory)] [string]$BinDir,
     [Parameter(Mandatory)] [string]$Output,
-    [ValidatePattern('^\d+\.\d+\.\d+$')] [string]$Version = '0.7.0',
+    [ValidatePattern('^\d+\.\d+\.\d+$')] [string]$Version = '0.9.0',
     [Guid]$ProductCode = [Guid]::Empty
 )
 
