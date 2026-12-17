@@ -1,0 +1,73 @@
+[
+  {
+    "owner": "storytold",
+    "app": "wordcraft",
+    "version": "0.21.0",
+    "sha256": "84a967c288c661a6ed08575501e33608cc975da788725a1a3fce170a714b66e0",
+    "msi_sha256": "7736487f2704b2ca9e6e30d48e6173a59c70d49c5e60fbbdbf9b34e2e400ed51"
+  },
+  {
+    "owner": "storytold",
+    "app": "wordcraft",
+    "version": "0.20.1",
+    "sha256": "7b1c94e508c971306dd7dbfa2cbdc9c5aaab2f3b6338475a4b305668ba084dd9",
+    "msi_sha256": "6bcbf05ee46c1c0f314cc5a28f1f61586bf566d08c0b60cff3c0fef7a4bfe018"
+  },
+  {
+    "owner": "storytold",
+    "app": "gridcraft",
+    "version": "0.20.0",
+    "sha256": "947fc02b71b3b9a7ee69fa4e3f3c769427349f2e2da588a2c06bf471021563ca",
+    "msi_sha256": "1c257edf62fad88e4bf0a737e22a635230b9181cb4452725c0aeb69c4e7e388d"
+  },
+  {
+    "owner": "storytold",
+    "app": "gridcraft",
+    "version": "0.19.1",
+    "sha256": "0b4bf8535f4904fac654326a360ff6d74ea6f4d184a8257c106388fafe74c9ac",
+    "msi_sha256": "a6d8532feefeb012167b5adeda39db6ade454a732e2c5b2daf4fe30ce074609c"
+  },
+  {
+    "owner": "storytold",
+    "app": "deckcraft",
+    "version": "0.20.0",
+    "sha256": "742230a2cc80460cac8346d91454e80bdde6b3d722055a517cf61ab8aa9e14b5",
+    "msi_sha256": "4b0d6145aa062b7ad6343b4602b2cdfb3c35be062d22e39ff17f346062a84c56"
+  },
+  {
+    "owner": "storytold",
+    "app": "deckcraft",
+    "version": "0.19.1",
+    "sha256": "f2b46bf227b389c3e5443080b5c5380d70351706cc5137c1be7014e71152d52d",
+    "msi_sha256": "fdaa2672dab8f9bfa7ef31b60d0f28997f8e3c22f779b16aa2ad123ca75b6b40"
+  },
+  {
+    "owner": "storytold",
+    "app": "pdfcraft",
+    "version": "0.23.2",
+    "sha256": "8ff837be2c27953da6e22eea943915e491352eb0c7e70440850d88712ab17f4d",
+    "msi_sha256": "3cef8bbf778e67c9f923d23ab8d63ca394c1fc2314bdb51a83d9248154b62512"
+  },
+  {
+    "owner": "storytold",
+    "app": "pdfcraft",
+    "version": "0.23.1",
+    "sha256": "a812c4e8726d915a1cbc333533d294036281160137b6bdb63fefbbee9ce5c080",
+    "msi_sha256": "fbc2216ed64053ccf48f088c58d1bd3b2408b218314064630eabafe8df33a5af"
+  },
+  {
+    "owner": "AlienTechSoftware",
+    "app": "notecraft",
+    "version": "0.0.37",
+    "sha256": "ee20fd89d496fc99e66a93edb9efff694e1cc6556831804a444a8cb5c870ec5c",
+    "msi_sha256": "21bdd70322031a48fea316f05a40d9d073f77efccb0186f79bd99a82044c2613"
+  },
+  {
+    "owner": "AlienTechSoftware",
+    "app": "notecraft",
+    "version": "0.0.34",
+    "sha256": "484d72b1dbc81e1f22593d8b976e83b88b8861ead4d1097ad01513e2400ee6b9",
+    "msi_sha256": "3254d879047049bac16d8d98b65fd0b869a4802b96c3be46a722b301ca887e1a"
+  }
+]
+

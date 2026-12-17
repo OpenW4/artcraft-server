@@ -1,0 +1,40 @@
+[package]
+name = "artcraft-server"
+version = "0.7.0"
+edition = "2024"
+rust-version = "1.89"
+
+[[bin]]
+name = "craft-server"
+path = "src/bin/craft-server.rs"
+
+[[bin]]
+name = "craftctl"
+path = "src/bin/craftctl.rs"
+
+[features]
+recovery-test = []
+update-test = []
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+interprocess = "2"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+wait-timeout = "0.2"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+getrandom = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+widestring = "1"
+winreg = "0.56"
+
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+
+
+

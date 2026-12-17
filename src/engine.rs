@@ -1,0 +1,254 @@
+use crate::{
+    catalog::{self, Release, version_key},
+    discovery,
+};
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub use crate::catalog::PackageFormat;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Installation {
+    pub version: String,
+    pub sha256: String,
+    pub cli: PathBuf,
+    pub gui: PathBuf,
+    #[serde(default)]
+    pub format: PackageFormat,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gui_sha256: Option<String>,
+}
+
+impl Installation {
+    fn present(&self) -> bool {
+        self.cli.is_file() && self.gui.is_file()
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct InventoryEntry {
+    pub app: String,
+    pub catalog_version: String,
+    pub managed: Option<Installation>,
+    pub managed_files_present: bool,
+    pub detected_paths: Vec<PathBuf>,
+    pub update_available: bool,
+    pub rollback_available: bool,
+}
+
+pub(crate) trait Inventory {
+    fn active(&self, app: &str) -> Result<Option<Installation>>;
+    fn history(&self, app: &str) -> Result<Vec<Installation>>;
+    fn activate(&mut self, app: &str, installation: &Installation) -> Result<()>;
+}
+
+pub(crate) trait Packages {
+    fn install(
+        &self,
+        release: &Release,
+        format: PackageFormat,
+        source: Option<&Path>,
+    ) -> Result<Installation>;
+    fn verify(&self, installation: &Installation, release: &Release) -> Result<()>;
+}
+
+pub(crate) struct Engine<I, P> {
+    releases: Vec<Release>,
+    inventory: I,
+    packages: P,
+}
+
+impl<I: Inventory, P: Packages> Engine<I, P> {
+    pub(crate) fn app_executable(&self, app: &str) -> Result<PathBuf> {
+        let release = self.release(app, None)?;
+        let active = self
+            .inventory
+            .active(&release.app)?
+            .context("la aplicación no está instalada por ArtCraft Server")?;
+        fs::canonicalize(&active.gui).context("no se encontró la aplicación instalada")
+    }
+
+    pub(crate) fn new(inventory: I, packages: P) -> Result<Self> {
+        ensure!(
+            cfg!(all(windows, target_arch = "x86_64")),
+            "esta versión requiere Windows x64"
+        );
+        Ok(Self {
+            releases: catalog::releases()?,
+            inventory,
+            packages,
+        })
+    }
+
+    fn release(&self, app: &str, version: Option<&str>) -> Result<&Release> {
+        self.releases
+            .iter()
+            .find(|release| {
+                release.app.eq_ignore_ascii_case(app)
+                    && version.is_none_or(|version| release.version == version)
+            })
+            .with_context(|| {
+                format!(
+                    "aplicación o versión fuera del catálogo: {app} {}",
+                    version.unwrap_or_default()
+                )
+            })
+    }
+
+    pub(crate) fn inventory(&self) -> Result<Vec<InventoryEntry>> {
+        let mut inventory = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for release in &self.releases {
+            if !seen.insert(&release.app) {
+                continue;
+            }
+            let managed = self.inventory.active(&release.app)?;
+            let mut update_available = false;
+            let mut rollback_available = false;
+            if let Some(active) = &managed {
+                let version = version_key(&active.version)?;
+                update_available = version_key(&release.version)? > version;
+                rollback_available =
+                    self.inventory
+                        .history(&release.app)?
+                        .iter()
+                        .any(|candidate| {
+                            candidate.present()
+                                && version_key(&candidate.version).is_ok_and(|key| key < version)
+                        });
+            }
+            inventory.push(InventoryEntry {
+                app: release.app.clone(),
+                catalog_version: release.version.clone(),
+                managed_files_present: managed.as_ref().is_some_and(Installation::present),
+                managed,
+                detected_paths: discovery::detect(release),
+                update_available,
+                rollback_available,
+            });
+        }
+        Ok(inventory)
+    }
+
+    pub(crate) fn installation(&self, app: &str) -> Result<Installation> {
+        let app = &self.release(app, None)?.app;
+        let active = self
+            .inventory
+            .active(app)?
+            .with_context(|| format!("instala {app} con craftctl antes de enviar trabajos"))?;
+        ensure!(active.cli.is_file(), "falta la CLI administrada de {app}");
+        Ok(active)
+    }
+
+    pub(crate) fn history(&self, app: &str) -> Result<Vec<Installation>> {
+        self.inventory.history(&self.release(app, None)?.app)
+    }
+
+    pub(crate) fn install(
+        &mut self,
+        app: &str,
+        version: Option<&str>,
+        format: Option<PackageFormat>,
+        source: Option<&Path>,
+        force: bool,
+        update: bool,
+    ) -> Result<Installation> {
+        let release = self.release(app, version)?.clone();
+        let active = self.inventory.active(&release.app)?;
+        if let Some(active) = &active {
+            ensure!(
+                version_key(&release.version)? >= version_key(&active.version)?,
+                "usa rollback para activar una versión anterior conservada"
+            );
+            if update
+                && active.version == release.version
+                && format.is_some_and(|value| value != active.format)
+            {
+                anyhow::bail!("la versión ya está activa. Usa install para cambiar el formato");
+            }
+        } else {
+            ensure!(!update, "instala la aplicación antes de actualizarla");
+        }
+        let format = format
+            .or_else(|| active.as_ref().map(|item| item.format))
+            .unwrap_or_default();
+        if let Some(path) = source {
+            ensure!(
+                path.is_absolute() && path.is_dir(),
+                "se requiere un directorio de paquetes absoluto"
+            );
+        }
+
+        if !force
+            && let Some(item) = &active
+            && item.version == release.version
+            && item.format == format
+            && self.packages.verify(item, &release).is_ok()
+        {
+            return Ok(item.clone());
+        }
+        if !force && source.is_none() {
+            for item in self.inventory.history(&release.app)? {
+                if item.version == release.version
+                    && item.format == format
+                    && self.packages.verify(&item, &release).is_ok()
+                {
+                    self.inventory.activate(&release.app, &item)?;
+                    return Ok(item);
+                }
+            }
+        }
+
+        let item = self
+            .packages
+            .install(&release, format, source)
+            .with_context(|| format!("instalación de {} {}", release.app, release.version))?;
+        self.inventory.activate(&release.app, &item)?;
+        Ok(item)
+    }
+
+    pub(crate) fn rollback(&mut self, app: &str, target: Option<&str>) -> Result<Installation> {
+        let app = self.release(app, None)?.app.clone();
+        let current = self
+            .inventory
+            .active(&app)?
+            .context("la aplicación no está instalada")?;
+        let version = version_key(&current.version)?;
+        let history = self.inventory.history(&app)?;
+        let candidate = history
+            .into_iter()
+            .find(|item| {
+                version_key(&item.version).is_ok_and(|key| key < version)
+                    && target.is_none_or(|target| item.version == target)
+            })
+            .context("no hay una versión anterior conservada que coincida")?;
+        let release = self.release(&app, Some(&candidate.version))?;
+        self.packages
+            .verify(&candidate, release)
+            .context("la versión anterior no pasó la verificación")?;
+        self.inventory.activate(&app, &candidate)?;
+        Ok(candidate)
+    }
+}
+
+pub fn launch_app(executable: &Path) -> Result<u32> {
+    let child = std::process::Command::new(executable)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .current_dir(executable.parent().context("ruta de aplicación inválida")?)
+        .spawn()
+        .context("no se pudo abrir la aplicación instalada")?;
+    Ok(child.id())
+}
+
+pub(crate) fn prepare_root(path: &Path) -> Result<PathBuf> {
+    fs::create_dir_all(path)?;
+    Ok(fs::canonicalize(path)?)
+}

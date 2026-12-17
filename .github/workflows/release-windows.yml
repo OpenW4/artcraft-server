@@ -1,0 +1,121 @@
+name: Publicar MSI de Windows x64
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release-windows-stable
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Compilar y verificar Windows x64
+        env:
+          SIGNER_PIN: ${{ vars.ARTCRAFT_SIGNER_PIN }}
+          ADDITIONAL_SIGNERS: ${{ vars.ARTCRAFT_ADDITIONAL_SIGNER_PINS }}
+        run: |
+          if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw 'Etiqueta inválida' }
+          $version = $Matches[1]
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal --component rustfmt --component clippy
+          if ($LASTEXITCODE) { throw 'No se pudo instalar Rust MSVC' }
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { throw 'No se pudo seleccionar Rust MSVC' }
+          cargo fmt --all -- --check
+          if ($LASTEXITCODE) { throw 'Formato Rust inválido' }
+          cargo clippy --locked --all-targets -- -D warnings
+          if ($LASTEXITCODE) { throw 'Clippy encontró errores' }
+          $pins = @($env:ADDITIONAL_SIGNERS -split ',' | Where-Object { $_ })
+          ./installer/release-msi.ps1 -Stage Build -Version $version -RepositoryUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" `
+            -SignerPin $env:SIGNER_PIN -OutputDir (Join-Path $env:RUNNER_TEMP 'artcraft-release') -AdditionalSignerPins $pins
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: artcraft-bin-x64
+          path: ${{ runner.temp }}/artcraft-release/bin/*.exe
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: build
+    runs-on: windows-2025
+    environment: release
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: artcraft-bin-x64
+          path: ${{ runner.temp }}/artcraft-release/bin
+      - name: Preparar WiX
+        run: |
+          $wixZip = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
+          Invoke-WebRequest -Uri 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $wixZip
+          if ((Get-FileHash $wixZip -Algorithm SHA256).Hash -ne '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31') {
+            throw 'SHA-256 inesperado de WiX'
+          }
+          Expand-Archive -LiteralPath $wixZip -DestinationPath (Join-Path $env:RUNNER_TEMP 'wix')
+      - name: Empaquetar y firmar con sello de tiempo
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          SIGNING_PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+          SIGNER_PIN: ${{ vars.ARTCRAFT_SIGNER_PIN }}
+        run: |
+          if (!$env:SIGNING_PFX_BASE64 -or !$env:SIGNING_PFX_PASSWORD -or !$env:SIGNER_PIN) { throw 'Falta la configuración de firma' }
+          $pfx = Join-Path $env:RUNNER_TEMP 'release-signing.pfx'
+          try {
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_BASE64))
+            $password = ConvertTo-SecureString $env:SIGNING_PFX_PASSWORD -AsPlainText -Force
+            $cert = @(Import-PfxCertificate -FilePath $pfx -Password $password -CertStoreLocation Cert:\CurrentUser\My |
+              Where-Object HasPrivateKey)
+            if ($cert.Count -ne 1) { throw 'El PFX debe contener una clave de firma' }
+          } finally {
+            if (Test-Path -LiteralPath $pfx) { Remove-Item -LiteralPath $pfx }
+            Remove-Item Env:\SIGNING_PFX_BASE64, Env:\SIGNING_PFX_PASSWORD -ErrorAction SilentlyContinue
+          }
+          try {
+            ./installer/release-msi.ps1 -Stage Sign -Version $env:GITHUB_REF_NAME.Substring(1) `
+              -RepositoryUrl "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" -SignerPin $env:SIGNER_PIN `
+              -CertificateThumbprint $cert[0].Thumbprint -WixDir (Join-Path $env:RUNNER_TEMP 'wix') `
+              -OutputDir (Join-Path $env:RUNNER_TEMP 'artcraft-release')
+          } finally {
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($cert[0].Thumbprint)" -ErrorAction SilentlyContinue
+          }
+      - name: Publicar la versión estable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.Substring(1)
+          $dir = Join-Path $env:RUNNER_TEMP 'artcraft-release'
+          $msi = Join-Path $dir "ArtCraftServer-$version-x64.msi"
+          $manifest = Join-Path $dir 'latest-x64.json'
+          $checksum = "$msi.sha256"
+          $existing = gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --json isDraft 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if (!($existing | ConvertFrom-Json).isDraft) { throw 'La etiqueta ya tiene una publicación' }
+            gh release upload $env:GITHUB_REF_NAME $msi $manifest $checksum --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $env:GITHUB_REF_NAME $msi $manifest $checksum --repo $env:GITHUB_REPOSITORY --verify-tag --draft --generate-notes --title "ArtCraft Server $version"
+          }
+          if ($LASTEXITCODE) { throw 'No se pudieron preparar los artefactos del borrador' }
+          gh release edit $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --draft=false --latest
+          if ($LASTEXITCODE) { throw 'El lanzamiento sigue en borrador' }
+

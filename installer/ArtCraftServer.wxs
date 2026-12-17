@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="$(var.ProductCode)" Name="ArtCraft Server" Manufacturer="ArtCraft Server"
+           Language="3082" Codepage="1252" Version="$(var.Version)"
+           UpgradeCode="CD55060A-9336-4FE9-AE16-9C2FCA942A45">
+    <Package InstallerVersion="500" Platform="x64" InstallScope="perUser"
+             InstallPrivileges="limited" Compressed="yes" />
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="Ya está instalada una versión más reciente de ArtCraft Server." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="ArtCraftIcon" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="ArtCraftIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+    <Property Id="ARTCRAFTDATADIR" Secure="yes" />
+    <Property Id="SAVEDINSTALL" Secure="yes">
+      <RegistrySearch Id="ReadInstallFolder" Root="HKCU" Key="Software\ArtCraftServer"
+                      Name="InstallDir" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="SAVEDDATA" Secure="yes">
+      <RegistrySearch Id="ReadDataFolder" Root="HKCU" Key="Software\ArtCraftServer"
+                      Name="DataDir" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="WEBVIEWMACHINE">
+      <RegistrySearch Id="FindWebViewMachine" Root="HKLM" Win64="no" Type="raw" Name="pv"
+                      Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" />
+    </Property>
+    <Property Id="WEBVIEWUSER">
+      <RegistrySearch Id="FindWebViewUser" Root="HKCU" Win64="no" Type="raw" Name="pv"
+                      Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" />
+    </Property>
+    <Condition Message="ArtCraft Server requiere Windows x64.">Installed OR VersionNT64</Condition>
+    <Condition Message="Instala Microsoft Edge WebView2 Evergreen antes de instalar ArtCraft Server.">
+      Installed OR (WEBVIEWMACHINE AND WEBVIEWMACHINE &lt;&gt; "0.0.0.0") OR (WEBVIEWUSER AND WEBVIEWUSER &lt;&gt; "0.0.0.0")
+    </Condition>
+    <SetProperty Id="INSTALLFOLDER" Action="UseOldInstall" Value="[SAVEDINSTALL]"
+                 Before="CostFinalize" Sequence="both">SAVEDINSTALL</SetProperty>
+    <SetProperty Id="ARTCRAFTDATADIR" Action="UseOldData" Value="[SAVEDDATA]"
+                 Before="CostFinalize" Sequence="both">SAVEDDATA</SetProperty>
+    <SetProperty Id="ARTCRAFTDATADIR" Action="UseDefaultData" Value="[LocalAppDataFolder]ArtCraftServer"
+                 After="CostFinalize" Sequence="both">NOT ARTCRAFTDATADIR</SetProperty>
+    <Binary Id="MaintenanceBinary" SourceFile="$(var.BinDir)\artcraft-maintenance.exe" />
+    <CustomAction Id="StopInstalledProcess" BinaryKey="MaintenanceBinary" Execute="immediate" Return="check"
+                  ExeCommand="stop --data-dir &quot;[ARTCRAFTDATADIR]\.&quot; --engine &quot;[INSTALLFOLDER]craft-server.exe&quot; --desktop &quot;[INSTALLFOLDER]artcraft-desktop.exe&quot;" />
+    <CustomAction Id="StartInstalledProcess" BinaryKey="MaintenanceBinary" Execute="immediate" Return="ignore"
+                  ExeCommand="start --data-dir &quot;[ARTCRAFTDATADIR]\.&quot; --engine &quot;[INSTALLFOLDER]craft-server.exe&quot;" />
+    <InstallExecuteSequence>
+      <Custom Action="StopInstalledProcess" Before="InstallValidate">
+        NOT UPGRADINGPRODUCTCODE AND (Installed OR WIX_UPGRADE_DETECTED)
+      </Custom>
+      <Custom Action="StartInstalledProcess" After="InstallFinalize">
+        NOT (REMOVE="ALL")
+      </Custom>
+    </InstallExecuteSequence>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="ArtCraft Server">
+            <Component Id="EngineFiles" Guid="CAB526A4-A9CF-4710-A066-7EC671AB88D9" Win64="yes">
+              <File Id="Motor" Source="$(var.BinDir)\craft-server.exe" />
+              <RegistryValue Root="HKCU" Key="Software\ArtCraftServer\Components" Name="Engine"
+                             Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+            <Component Id="DesktopFiles" Guid="38026671-F6AB-4DD7-A46C-C2C112B0FBC2" Win64="yes">
+              <File Id="Desktop" Source="$(var.BinDir)\artcraft-desktop.exe" />
+              <RegistryValue Root="HKCU" Key="Software\ArtCraftServer\Components" Name="Desktop"
+                             Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+            <Component Id="CliFiles" Guid="7CCEAD25-59FF-4436-AF45-86D6CA58080D" Win64="yes">
+              <File Id="Cli" Source="$(var.BinDir)\craftctl.exe" />
+              <RegistryValue Root="HKCU" Key="Software\ArtCraftServer\Components" Name="Cli"
+                             Type="integer" Value="1" KeyPath="yes" />
+            </Component>
+            <Component Id="LauncherFiles" Guid="4C1DAF79-B26E-4CF9-94D9-CD9873C0D330" Win64="yes">
+              <File Id="Launcher" Source="$(var.BinDir)\artcraft-maintenance.exe" />
+              <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                             Name="ArtCraftServer" Type="string" Value="&quot;[#Launcher]&quot; start" KeyPath="yes" />
+            </Component>
+            <Component Id="InstallSettings" Guid="00C4D66E-E1A1-4C88-B974-8381BBCAD720" Win64="yes">
+              <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+              <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+              <RegistryValue Root="HKCU" Key="Software\ArtCraftServer" Name="InstallDir"
+                             Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+              <RegistryValue Root="HKCU" Key="Software\ArtCraftServer" Name="DataDir"
+                             Type="string" Value="[ARTCRAFTDATADIR]" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ArtCraftMenu" Name="ArtCraft Server">
+          <Component Id="StartMenuShortcut" Guid="12F973DC-2C0F-480D-AC36-9C8758BB7C7D" Win64="yes">
+            <Shortcut Id="OpenPanel" Name="ArtCraft Server" Target="[INSTALLFOLDER]artcraft-desktop.exe"
+                      WorkingDirectory="INSTALLFOLDER" Icon="ArtCraftIcon" />
+            <RemoveFolder Id="RemoveArtCraftMenu" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\ArtCraftServer\Components" Name="Shortcut"
+                           Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="ArtCraft Server" Level="1">
+      <ComponentRef Id="EngineFiles" />
+      <ComponentRef Id="DesktopFiles" />
+      <ComponentRef Id="CliFiles" />
+      <ComponentRef Id="LauncherFiles" />
+      <ComponentRef Id="InstallSettings" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Product>
+</Wix>
