@@ -25,10 +25,10 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Preparar Rust y WiX
@@ -54,7 +54,7 @@ jobs:
       - name: Validar referencia de regresión completa
         run: |
           if ($env:REGRESSION_BASELINE -notmatch '^[a-fA-F0-9]{40}$') { throw 'Usa el SHA completo de 0.9.0' }
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.REGRESSION_BASELINE }}
           path: baseline
@@ -71,7 +71,7 @@ jobs:
           $packages = Join-Path $temp 'packages'
           ./scripts/get-regression-packages.ps1 -OutputDir $packages
           ./scripts/verify-windows-release.ps1 -HeadlessOnly -IsolatedFamily -BaselineVersion 0.9.0 -UpgradeVersion 0.10.0 -BaselineMsi (Join-Path $family 'ArtCraftServer-Prueba-0.9.0-x64.msi') -UpgradeMsi (Join-Path $family 'ArtCraftServer-Prueba-0.10.0-x64.msi') -BaselineRecoveryBin $recovery -Packages $packages -Fixtures ./scripts/fixtures -TestDir (Join-Path $temp 'integration')
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: evidencia-regresion-windows-x64
@@ -82,3 +82,16 @@ jobs:
             ${{ runner.temp }}/integration/diagnostico.json
           if-no-files-found: warn
           retention-days: 7
+      - name: Descargar la evidencia de la regresión
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: evidencia-regresion-windows-x64
+          path: ${{ runner.temp }}/regression-evidence
+      - name: Comparar los diagnósticos descargados
+        run: |
+          foreach ($suite in 'smoke', 'integration') {
+            $relative = "$suite/diagnostico.json"
+            $source = Get-FileHash -LiteralPath (Join-Path $env:RUNNER_TEMP $relative)
+            $copy = Get-FileHash -LiteralPath (Join-Path $env:RUNNER_TEMP "regression-evidence/$relative")
+            if ($source.Hash -ne $copy.Hash) { throw "El diagnóstico descargado de $suite difiere del original" }
+          }
