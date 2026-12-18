@@ -105,8 +105,8 @@ jobs:
           else
             arch=x86_64
             if [[ "$PACKAGE_PLATFORM" == macos-arm64 ]]; then arch=arm64; fi
-            lipo -verify_arch "$arch" target/release/craft-server
-            lipo -verify_arch "$arch" target/release/craftctl
+            lipo target/release/craft-server -verify_arch "$arch"
+            lipo target/release/craftctl -verify_arch "$arch"
             pkgutil --expand "$package" "$RUNNER_TEMP/expanded-pkg"
             [[ "$(xmllint --xpath 'string(/pkg-info/@version)' "$RUNNER_TEMP/expanded-pkg/PackageInfo")" == "$version.$PACKAGE_REVISION" ]]
           fi
