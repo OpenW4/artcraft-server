@@ -13,6 +13,9 @@ $PSNativeCommandUseErrorActionPreference = $true
 if (![OperatingSystem]::IsWindows() -or [Runtime.InteropServices.RuntimeInformation]::OSArchitecture -ne 'X64') {
     throw 'Se requiere Windows x64'
 }
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'Ejecuta este ensayo en un runner hospedado de GitHub'
+}
 if (Test-Path -LiteralPath 'HKCU:\Software\ArtCraftServer') { throw 'El ensayo requiere un perfil sin ArtCraft Server instalado' }
 $output = (New-Item -ItemType Directory -Path $OutputDir).FullName
 $fixtures = (Resolve-Path -LiteralPath $Fixtures).Path
@@ -28,7 +31,7 @@ if (!$signtool) { throw 'Falta SignTool x64 del Windows SDK' }
 $certificate = New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=ArtCraft Server CI Test ' + [guid]::NewGuid()) `
     -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(1)
 $thumbprint = $certificate.Thumbprint
-$rootStore = "Cert:\CurrentUser\Root\$thumbprint"
+$rootStore = "Cert:\LocalMachine\Root\$thumbprint"
 $myStore = "Cert:\CurrentUser\My\$thumbprint"
 $pin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($certificate.RawData))
 $oldFeed = $env:ARTCRAFT_UPDATE_FEED
@@ -51,7 +54,9 @@ try {
     & $signtool sign /sha1 $thumbprint /s My /fd SHA256 $signed
     $cer = Join-Path $output 'test-signer.cer'
     [IO.File]::WriteAllBytes($cer, $certificate.RawData)
-    $null = Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\CurrentUser\Root'
+    Write-Output 'Registrar el certificado temporal en el runner desechable'
+    & "$env:SystemRoot/System32/certutil.exe" -f -addstore Root $cer
+    if (!(Test-Path -LiteralPath $rootStore)) { throw 'No se registró el certificado temporal' }
     & $signtool verify /pa $signed
     $auth = Get-AuthenticodeSignature -LiteralPath $signed
     if ($auth.Status -ne 'Valid' -or $auth.SignerCertificate.Thumbprint -ne $thumbprint) { throw 'Authenticode no reconoce al firmante de prueba' }
@@ -65,7 +70,7 @@ try {
     $env:CARGO_TARGET_DIR = $oldTarget
     try {
         if (Test-Path -LiteralPath $rootStore) {
-            & "$env:SystemRoot/System32/certutil.exe" -user -delstore Root $thumbprint
+            & "$env:SystemRoot/System32/certutil.exe" -delstore Root $thumbprint
             if (Test-Path -LiteralPath $rootStore) { throw 'No se retiró la confianza temporal' }
         }
     } finally {

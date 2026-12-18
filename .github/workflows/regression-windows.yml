@@ -72,6 +72,7 @@ jobs:
           ./scripts/get-regression-packages.ps1 -OutputDir $packages
           ./scripts/verify-windows-release.ps1 -HeadlessOnly -IsolatedFamily -BaselineVersion 0.9.0 -UpgradeVersion 0.10.0 -BaselineMsi (Join-Path $family 'ArtCraftServer-Prueba-0.9.0-x64.msi') -UpgradeMsi (Join-Path $family 'ArtCraftServer-Prueba-0.10.0-x64.msi') -BaselineRecoveryBin $recovery -Packages $packages -Fixtures ./scripts/fixtures -TestDir (Join-Path $temp 'integration')
       - name: Verificar la firma de prueba y la actualización automática
+        timeout-minutes: 15
         run: |
           $temp = $env:RUNNER_TEMP
           ./installer/test-signed-update.ps1 -BaselineSource baseline -BaselineBin (Join-Path $temp 'baseline-bin') -CandidateBin (Join-Path $temp 'candidate-bin') -WixDir (Join-Path $temp 'wix') -Packages (Join-Path $temp 'packages') -Fixtures ./scripts/fixtures -OutputDir (Join-Path $temp 'signed-update')
