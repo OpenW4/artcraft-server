@@ -17,7 +17,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-15-intel]
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64
+          - runner: macos-15-intel
+            platform: macos-x64
+          - runner: macos-15
+            platform: macos-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,6 +33,26 @@ jobs:
           rustup toolchain install stable --profile minimal --component clippy
           cargo +stable clippy --locked --all-targets --all-features -- -D warnings
           cargo +stable test --locked --all-features
-          cargo +stable build --locked --bin craft-server --bin craftctl
-      - name: Verificar IPC, estado y restauración
-        run: python3 scripts/verify-unix.py target/debug
+          cargo +stable build --locked --release --bin craft-server --bin craftctl
+      - name: Empaquetar, instalar y probar el motor y la CLI
+        env:
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          archive=$(bash scripts/package-unix.sh target/release dist-unix)
+          name=$(basename "$archive" .tar.gz)
+          [[ "$name" == *-"$PACKAGE_PLATFORM" ]]
+          (cd "$(dirname "$archive")" && shasum -a 256 -c "$name.tar.gz.sha256")
+
+          prefix="$RUNNER_TEMP/artcraft-install"
+          mkdir "$prefix"
+          tar -xzf "$archive" -C "$prefix"
+          test -x "$prefix/$name/bin/craft-server"
+          test -x "$prefix/$name/bin/craftctl"
+          file "$prefix/$name/bin/craft-server" "$prefix/$name/bin/craftctl"
+          python3 scripts/verify-unix.py "$prefix/$name/bin"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paquete-${{ matrix.platform }}
+          path: dist-unix/*.tar.gz*
+          if-no-files-found: error
+          retention-days: 14
