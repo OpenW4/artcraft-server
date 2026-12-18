@@ -85,16 +85,19 @@ impl Headless {
                 break status;
             }
             if cancelled()? {
+                #[cfg(windows)]
                 drop(group);
                 child.wait()?;
                 bail!("trabajo cancelado");
             }
             if clock.elapsed() >= TIMEOUT {
+                #[cfg(windows)]
                 drop(group);
                 child.wait()?;
                 bail!("la CLI excedió {} segundos", TIMEOUT.as_secs());
             }
         };
+        #[cfg(windows)]
         drop(group);
         if !status.success() {
             let mut detail = Vec::new();

@@ -3,11 +3,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(
-    name = "craft-server",
-    version,
-    about = "Motor local de ArtCraft para Windows x64"
-)]
+#[command(name = "craft-server", version, about = "Motor local de ArtCraft")]
 struct Options {
     #[arg(long, global = true, value_name = "DIRECTORIO")]
     data_dir: Option<PathBuf>,
