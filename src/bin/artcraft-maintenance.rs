@@ -25,6 +25,7 @@ struct Options {
     data_dir: Option<PathBuf>,
     #[arg(long)]
     engine: Option<PathBuf>,
+    #[cfg(windows)]
     #[arg(long)]
     desktop: Option<PathBuf>,
 }
@@ -32,6 +33,7 @@ struct Options {
 struct Instance {
     data_dir: PathBuf,
     engine: PathBuf,
+    #[cfg(windows)]
     desktop: Option<PathBuf>,
 }
 
@@ -48,6 +50,7 @@ fn main() {
                 },
                 Ok,
             )?,
+            #[cfg(windows)]
             desktop: options.desktop,
         })
     })();
