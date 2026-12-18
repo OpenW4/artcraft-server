@@ -1,0 +1,142 @@
+name: Preparar instaladores de lanzamiento
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/prepare-release.yml'
+      - 'scripts/verify-release-artifacts.py'
+      - 'scripts/package-native-unix.sh'
+      - 'scripts/build-regression-bin.ps1'
+      - 'installer/**'
+  workflow_dispatch:
+    inputs:
+      package_revision:
+        description: Revisión del .deb y los .pkg
+        type: string
+        default: '2'
+
+permissions:
+  contents: read
+
+env:
+  PACKAGE_REVISION: ${{ inputs.package_revision || '2' }}
+
+jobs:
+  windows:
+    name: Generar MSI Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Preparar Rust y WiX
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install stable-x86_64-pc-windows-msvc --profile minimal
+          rustup default stable-x86_64-pc-windows-msvc
+          $zip = Join-Path $env:RUNNER_TEMP 'wix314-binaries.zip'
+          Invoke-WebRequest 'https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip' -OutFile $zip
+          if ((Get-FileHash -LiteralPath $zip).Hash -ne '6ac824e1642d6f7277d0ed7ea09411a508f6116ba6fae0aa5f2c7daa2ff43d31') { throw 'SHA-256 inesperado de WiX' }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'wix')
+      - name: Empaquetar, verificar y calcular SHA-256
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $bin = Join-Path $env:RUNNER_TEMP 'release-bin'
+          ./scripts/build-regression-bin.ps1 -Source . -BinDir $bin
+          if ((& "$bin/craft-server.exe" --version) -notmatch '^craft-server (\d+\.\d+\.\d+)$') { throw 'Versión inválida del motor' }
+          $version = $Matches[1]
+          if ((& "$bin/craftctl.exe" --version) -ne "craftctl $version") { throw 'Versión inesperada de la CLI' }
+          $name = "ArtCraftServer-$version-x64.msi"
+          $msi = Join-Path $env:RUNNER_TEMP "release-windows/$name"
+          $null = ./installer/build-msi.ps1 -WixDir (Join-Path $env:RUNNER_TEMP 'wix') -BinDir $bin -Output $msi -Version $version
+          $installer = New-Object -ComObject WindowsInstaller.Installer
+          $db = $installer.OpenDatabase($msi,0)
+          $view = $db.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductVersion''')
+          $view.Execute()
+          if ($view.Fetch().StringData(1) -ne $version -or $db.SummaryInformation(0).Property(7) -notmatch '^x64;') { throw 'Identidad MSI inesperada' }
+          $hash = (Get-FileHash -LiteralPath $msi).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$msi.sha256" -Value "$hash  $name" -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-windows-x64
+          path: ${{ runner.temp }}/release-windows/*.msi*
+          if-no-files-found: error
+          retention-days: 3
+
+  unix:
+    name: Generar instalador ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x64
+          - runner: macos-15-intel
+            platform: macos-x64
+          - runner: macos-15
+            platform: macos-arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Empaquetar y verificar la identidad nativa
+        env:
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable build --locked --release --bin craft-server --bin craftctl
+          package=$(bash scripts/package-native-unix.sh target/release dist-native "$PACKAGE_REVISION")
+          name=$(basename "$package")
+          (cd "$(dirname "$package")" && shasum -a 256 -c "$name.sha256")
+          version=$(target/release/craft-server --version)
+          version=${version#craft-server }
+          if [[ "$PACKAGE_PLATFORM" == linux-x64 ]]; then
+            [[ "$(dpkg-deb -f "$package" Architecture)" == amd64 ]]
+            [[ "$(dpkg-deb -f "$package" Version)" == "$version-$PACKAGE_REVISION" ]]
+          else
+            arch=x86_64
+            if [[ "$PACKAGE_PLATFORM" == macos-arm64 ]]; then arch=arm64; fi
+            lipo target/release/craft-server -verify_arch "$arch"
+            lipo target/release/craftctl -verify_arch "$arch"
+            pkgutil --expand "$package" "$RUNNER_TEMP/expanded-pkg"
+            [[ "$(xmllint --xpath 'string(/pkg-info/@version)' "$RUNNER_TEMP/expanded-pkg/PackageInfo")" == "$version.$PACKAGE_REVISION" ]]
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.platform }}
+          path: dist-native/
+          if-no-files-found: error
+          retention-days: 3
+
+  verify:
+    name: Verificar y reunir los cuatro instaladores
+    needs: [windows, unix]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          path: build-artifacts
+      - name: Validar formato y sumas SHA-256
+        run: |
+          python3 scripts/verify-release-artifacts.py build-artifacts release-installers "$PACKAGE_REVISION"
+          (cd release-installers && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: instaladores-de-lanzamiento
+          path: release-installers/
+          if-no-files-found: error
+          retention-days: 14

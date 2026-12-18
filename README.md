@@ -6,6 +6,12 @@ Consulta la [guía de paquetes](docs/paquetes-unix.md) para instalar el motor y 
 
 La [guía de instaladores nativos](docs/instaladores-nativos.md) cubre la construcción y la instalación, actualización y desinstalación de los paquetes `.deb` y `.pkg`.
 
+## Preparación del lanzamiento
+
+El workflow **Preparar instaladores de lanzamiento** compila el MSI de Windows x64, el `.deb` de Linux x64 y los `.pkg` de macOS Intel y Apple Silicon en sus ejecutores nativos. Usa la versión de `Cargo.toml` y, para el `.deb` y los `.pkg`, la revisión de paquete indicada en `package_revision` (por defecto, 2).
+
+En GitHub Actions, selecciona **Preparar instaladores de lanzamiento → Run workflow** y elige la rama. Desde la CLI, puedes indicar una rama o una etiqueta existente con `gh workflow run prepare-release.yml --ref main -f package_revision=2`. Al finalizar, descarga el artefacto **instaladores-de-lanzamiento**, que contiene los cuatro instaladores, sus sumas individuales y `SHA256SUMS`. Desde la carpeta extraída, verifica todos los archivos con `shasum -a 256 -c SHA256SUMS` o `sha256sum -c SHA256SUMS`. Este workflow genera artefactos de ensayo. La firma, la notarización y la publicación quedan pendientes.
+
 Motor y cliente de terminal para Windows x64. Instalación por usuario con paquetes ZIP y MSI administrados de WordCraft, GridCraft, DeckCraft, PdfCraft y NoteCraft. Funciona con cuenta estándar y reserva el directorio de datos para paquetes administrados.
 
 ## Uso
