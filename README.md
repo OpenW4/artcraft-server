@@ -1,6 +1,6 @@
 # ArtCraft Server · 0.10.0 RC1
 
-La regresión de GitHub Actions incluye firma Authenticode con un certificado efímero y actualización por un canal local de ensayo en Windows x64. Comprueba que se conserven el inventario, la cola y la configuración. En Ubuntu 24.04 x64 y macOS 15 ARM64 verifica la compilación del motor y la CLI, el IPC local, la persistencia y la restauración. El instalador MSI, el panel distribuido y la ejecución de aplicaciones ArtCraft se validan en Windows.
+La regresión de GitHub Actions incluye firma Authenticode con un certificado efímero y actualización por un canal local de ensayo en Windows x64. Comprueba que se conserven el inventario, la cola y la configuración. En Ubuntu 24.04 x64 y macOS 15 Intel verifica la compilación del motor y la CLI, el IPC local, la persistencia y la restauración. En esas plataformas las pruebas usan `--data-dir` para indicar el almacén. El instalador MSI, el panel distribuido y la ejecución de aplicaciones ArtCraft se validan en Windows.
 
 Motor y cliente de terminal para Windows x64. Instalación por usuario con paquetes ZIP y MSI administrados de WordCraft, GridCraft, DeckCraft, PdfCraft y NoteCraft. Funciona con cuenta estándar y reserva el directorio de datos para paquetes administrados.
 
