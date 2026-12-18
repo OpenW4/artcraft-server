@@ -1,5 +1,6 @@
 /target/
 /dist-unix/
+/dist-native/
 *.pdb
 __pycache__/
 /desktop/dist/

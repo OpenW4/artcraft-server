@@ -1,14 +1,14 @@
 """Exercise the CLI against a disposable native engine and SQLite store."""
+import argparse
 import json
 import platform
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
 
 
-def verify(binaries, temporary):
+def verify(binaries, temporary, upgrade_command=None):
     root = temporary / "engine"
     documents = temporary / "documents"
     documents.mkdir()
@@ -51,6 +51,12 @@ def verify(binaries, temporary):
         assert craft("stop")["stopping"]
         assert engine.wait(timeout=15) == 0
 
+        if upgrade_command:
+            state_files = [root / name for name in ("inventory.sqlite3", "jobs.sqlite3", "automation.json")]
+            before = [file.read_bytes() for file in state_files]
+            subprocess.run(upgrade_command, check=True, timeout=120)
+            assert [file.read_bytes() for file in state_files] == before, "La actualización cambió el almacén"
+
         craft("backup", "create", archive)
         craft("backup", "verify", archive)
         root.rename(temporary / "former-engine")
@@ -74,8 +80,17 @@ def verify(binaries, temporary):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="artcraft-ci-") as directory:
-        try:
-            verify(Path(sys.argv[1]).resolve(), Path(directory).resolve())
-        except subprocess.CalledProcessError as error:
-            raise RuntimeError(error.stderr) from error
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binaries", type=Path)
+    parser.add_argument("--test-dir", type=Path)
+    parser.add_argument("--upgrade-command", nargs=argparse.REMAINDER)
+    options = parser.parse_args()
+    try:
+        if options.test_dir:
+            options.test_dir.mkdir()
+            verify(options.binaries.resolve(), options.test_dir.resolve(), options.upgrade_command)
+        else:
+            with tempfile.TemporaryDirectory(prefix="artcraft-ci-") as directory:
+                verify(options.binaries.resolve(), Path(directory).resolve(), options.upgrade_command)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(error.stderr or str(error)) from error

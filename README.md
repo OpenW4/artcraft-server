@@ -4,6 +4,8 @@ La regresión de GitHub Actions incluye firma Authenticode con un certificado ef
 
 Consulta la [guía de paquetes](docs/paquetes-unix.md) para instalar el motor y la CLI en Linux x64, macOS Intel y macOS Apple Silicon a partir de los artefactos de GitHub Actions.
 
+La [guía de instaladores nativos](docs/instaladores-nativos.md) cubre la construcción y la instalación, actualización y desinstalación de los paquetes `.deb` y `.pkg`.
+
 Motor y cliente de terminal para Windows x64. Instalación por usuario con paquetes ZIP y MSI administrados de WordCraft, GridCraft, DeckCraft, PdfCraft y NoteCraft. Funciona con cuenta estándar y reserva el directorio de datos para paquetes administrados.
 
 ## Uso
