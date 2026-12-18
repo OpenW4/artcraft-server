@@ -45,6 +45,7 @@ pub(crate) fn unpack(
         return Err(error);
     }
     let Some(status) = child.wait_timeout(Duration::from_secs(300))? else {
+        #[cfg(windows)]
         drop(group);
         child.wait()?;
         bail!(
