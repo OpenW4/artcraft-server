@@ -87,8 +87,12 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
 
     pub(crate) fn new(inventory: I, packages: P) -> Result<Self> {
         ensure!(
-            cfg!(all(windows, target_arch = "x86_64")),
-            "esta versión requiere Windows x64"
+            cfg!(any(
+                all(windows, target_arch = "x86_64"),
+                target_os = "linux",
+                target_os = "macos"
+            )),
+            "el motor requiere Windows x64, Linux o macOS"
         );
         Ok(Self {
             releases: catalog::releases()?,
@@ -171,6 +175,10 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
         force: bool,
         update: bool,
     ) -> Result<Installation> {
+        ensure!(
+            cfg!(all(windows, target_arch = "x86_64")),
+            "la instalación de aplicaciones requiere Windows x64"
+        );
         let release = self.release(app, version)?.clone();
         let active = self.inventory.active(&release.app)?;
         if let Some(active) = &active {
@@ -226,6 +234,10 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
     }
 
     pub(crate) fn rollback(&mut self, app: &str, target: Option<&str>) -> Result<Installation> {
+        ensure!(
+            cfg!(all(windows, target_arch = "x86_64")),
+            "la reversión de aplicaciones requiere Windows x64"
+        );
         let app = self.release(app, None)?.app.clone();
         let current = self
             .inventory

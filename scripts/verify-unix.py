@@ -40,6 +40,12 @@ def verify(binaries, temporary):
             "wordcraft", "gridcraft", "deckcraft", "pdfcraft", "notecraft"
         }
         assert all(app["managed"] is None for app in inventory)
+        try:
+            craft("install", "wordcraft")
+        except subprocess.CalledProcessError as error:
+            assert "requiere Windows x64" in error.stderr, error.stderr
+        else:
+            raise AssertionError("El motor aceptó instalar un paquete de Windows")
         assert craft("jobs", "list") == []
         assert craft("automation", "allow", documents)["read_root"] == str(documents)
         assert craft("stop")["stopping"]
