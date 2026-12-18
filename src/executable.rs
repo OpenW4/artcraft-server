@@ -2,7 +2,6 @@ use crate::catalog::Release;
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
-    env,
     fs::{self, File, OpenOptions},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -26,7 +25,7 @@ pub(crate) fn scrub_command(command: &mut Command) {
 #[cfg(windows)]
 pub(crate) fn child_environment() -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
-    let mut variables: Vec<_> = env::vars_os()
+    let mut variables: Vec<_> = std::env::vars_os()
         .filter(|(key, _)| {
             !CHILD_SECRETS
                 .into_iter()
