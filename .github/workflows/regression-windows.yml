@@ -71,6 +71,10 @@ jobs:
           $packages = Join-Path $temp 'packages'
           ./scripts/get-regression-packages.ps1 -OutputDir $packages
           ./scripts/verify-windows-release.ps1 -HeadlessOnly -IsolatedFamily -BaselineVersion 0.9.0 -UpgradeVersion 0.10.0 -BaselineMsi (Join-Path $family 'ArtCraftServer-Prueba-0.9.0-x64.msi') -UpgradeMsi (Join-Path $family 'ArtCraftServer-Prueba-0.10.0-x64.msi') -BaselineRecoveryBin $recovery -Packages $packages -Fixtures ./scripts/fixtures -TestDir (Join-Path $temp 'integration')
+      - name: Verificar la firma de prueba y la actualización automática
+        run: |
+          $temp = $env:RUNNER_TEMP
+          ./installer/test-signed-update.ps1 -BaselineSource baseline -BaselineBin (Join-Path $temp 'baseline-bin') -CandidateBin (Join-Path $temp 'candidate-bin') -WixDir (Join-Path $temp 'wix') -Packages (Join-Path $temp 'packages') -Fixtures ./scripts/fixtures -OutputDir (Join-Path $temp 'signed-update')
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -80,6 +84,10 @@ jobs:
             ${{ runner.temp }}/smoke/diagnostico.json
             ${{ runner.temp }}/integration/*.log
             ${{ runner.temp }}/integration/diagnostico.json
+            ${{ runner.temp }}/signed-update/signature.json
+            ${{ runner.temp }}/signed-update/run/*.log
+            ${{ runner.temp }}/signed-update/run/Datos aislados/msi-maintenance.log
+            ${{ runner.temp }}/signed-update/run/Datos aislados/server-updates/msi-update.log
           if-no-files-found: warn
           retention-days: 7
       - name: Descargar la evidencia de la regresión

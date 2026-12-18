@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory)] [string]$BaselineMsi,
     [Parameter(Mandatory)] [string]$UpgradeMsi,
-    [Parameter(Mandatory)] [string]$Inventory,
+    [string]$Inventory,
+    [string]$Packages,
     [Parameter(Mandatory)] [string]$Docx,
     [Parameter(Mandatory)] [string]$Pdf,
     [Parameter(Mandatory)] [string]$TestDir,
@@ -12,9 +13,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 $BaselineMsi = (Resolve-Path -LiteralPath $BaselineMsi).Path
 $UpgradeMsi = (Resolve-Path -LiteralPath $UpgradeMsi).Path
-$Inventory = (Resolve-Path -LiteralPath $Inventory).Path
+if ([bool]$Inventory -eq [bool]$Packages) { throw 'Indica Inventory o Packages, exclusivamente' }
+if ($Inventory) { $Inventory = (Resolve-Path -LiteralPath $Inventory).Path }
+if ($Packages) { $Packages = (Resolve-Path -LiteralPath $Packages).Path }
 $Docx = (Resolve-Path -LiteralPath $Docx).Path
 $Pdf = (Resolve-Path -LiteralPath $Pdf).Path
 $settingsKey = 'HKCU:\Software\ArtCraftServer'
@@ -47,7 +51,7 @@ $baselineCode = $baseline.ProductCode
 $upgradeCode = $upgrade.ProductCode
 $baselineVersion = $baseline.ProductVersion
 $upgradeVersion = $upgrade.ProductVersion
-Copy-Item -LiteralPath $Inventory -Destination (Join-Path $data 'inventory.sqlite3')
+if ($Inventory) { Copy-Item -LiteralPath $Inventory -Destination (Join-Path $data 'inventory.sqlite3') }
 $inputDocx = Join-Path $allowed 'informe.docx'
 Copy-Item -LiteralPath $Docx -Destination $inputDocx
 
@@ -76,7 +80,7 @@ function Wait-Motor([string]$Version) {
     while ($clock.Elapsed.TotalSeconds -lt 150) {
         if (Test-Path -LiteralPath $ctl) {
             try {
-                $raw = if ($Version -eq '0.5.0') { & $ctl --data-dir $data status 2>$null } else { & $ctl status 2>$null }
+                $raw = & $ctl --data-dir $data status 2>$null
                 if (!$LASTEXITCODE) {
                     $status = $raw | Out-String | ConvertFrom-Json
                     if ($status.version -eq $Version) { return $status }
@@ -212,6 +216,12 @@ try {
     if ($before.pid -eq $initial.pid) { throw 'La entrada de inicio no lanzó otro proceso' }
     Write-Output "MSI $baselineVersion registrado y motor arrancado con los datos guardados."
 
+    if ($Packages) {
+        $versions = [ordered]@{wordcraft='0.21.0';gridcraft='0.20.0';deckcraft='0.20.0';pdfcraft='0.23.2';notecraft='0.0.37'}
+        foreach ($release in $versions.GetEnumerator()) {
+            $null = Craft @('install',$release.Key,'--version',$release.Value,'--format','zip','--from-dir',$Packages)
+        }
+    }
     $null = Craft @('automation','allow',$allowed)
     $config = Join-Path $data 'automation.json'
     $configHash = (Get-FileHash -LiteralPath $config).Hash
@@ -272,7 +282,7 @@ try {
     if (!$stop.WaitForExit(30000) -or $stop.ExitCode) { throw 'No se pudo detener el motor actualizado' }
     $null = Read-Startup
     $startupProcess = Start-Process $launcher -ArgumentList 'start' -WindowStyle Hidden -PassThru
-    if (!$startupProcess.WaitForExit(15000) -or $startupProcess.ExitCode) { throw 'Falló el arranque registrado de 0.6.0' }
+    if (!$startupProcess.WaitForExit(15000) -or $startupProcess.ExitCode) { throw "Falló el arranque registrado de $upgradeVersion" }
     if ((Wait-Motor $upgradeVersion).pid -eq $after.pid) { throw "El arranque registrado no inició un nuevo motor $upgradeVersion" }
     Write-Output "El arranque registrado volvió a arrancar el motor $upgradeVersion."
     $null = Invoke-Msi "/x $upgradeCode" "03-desinstalar-$upgradeVersion"
