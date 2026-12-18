@@ -60,7 +60,7 @@ fn main() {
         #[cfg(windows)]
         Mode::Update => artcraft_server::server_update::check(&instance.data_dir, &instance.engine),
         #[cfg(not(windows))]
-        Mode::Update => anyhow::bail!("las actualizaciones requieren Windows"),
+        Mode::Update => Err(anyhow::anyhow!("las actualizaciones requieren Windows")),
     };
     if let Err(error) = result {
         if let Ok(mut log) = fs::OpenOptions::new()
