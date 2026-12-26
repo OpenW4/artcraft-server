@@ -1,4 +1,10 @@
-# ArtCraft Server · 0.10.0 RC1
+# ArtCraft Server · 0.10.8
+
+La [publicación de ensayo](https://github.com/OpenW4/artcraft-server/releases) ofrece instaladores para probar la instalación. Windows x64 incluye el panel, el motor y la CLI. Los paquetes de Linux y macOS incluyen el motor y la CLI.
+
+En Windows, **Aplicaciones → Actualizar** muestra la transferencia, la verificación y la preparación. Si el editor está abierto, la actualización queda pendiente y se activa cuando termina el proceso de la versión anterior. Los editores compatibles con sufijo `+local` requieren el ZIP verificado de esa revisión. Para ensayar una instalación inicial con una versión oficial concreta, utiliza `craftctl install <app> --version <versión>` con una entrada del archivo `paquetes-x64.json`.
+
+Consulta la [guía de firma y notarización de ensayo](docs/firma-ensayo.md) para reproducir la fase 19.
 
 La regresión de GitHub Actions incluye firma Authenticode con un certificado efímero y actualización por un canal local de ensayo en Windows x64. Comprueba que se conserven el inventario, la cola y la configuración. En Ubuntu 24.04 x64 y macOS 15 Intel verifica la compilación del motor y la CLI, el IPC local, la persistencia y la restauración. En esas plataformas las pruebas usan `--data-dir` para indicar el almacén. El instalador MSI, el panel distribuido y la ejecución de aplicaciones ArtCraft se validan en Windows.
 
