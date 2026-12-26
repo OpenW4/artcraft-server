@@ -11,17 +11,55 @@ on:
         description: Usar Developer ID y solicitar notarización a Apple
         type: boolean
         default: false
+      preview_tag:
+        description: Etiqueta opcional de un prelanzamiento existente para reutilizar sus instaladores
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
 jobs:
   installers:
+    if: ${{ !inputs.preview_tag }}
     uses: ./.github/workflows/prepare-release.yml
+
+  preview:
+    name: Verificar instaladores del prelanzamiento
+    if: ${{ inputs.preview_tag && !inputs.notarize_macos }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Descargar y comprobar los cuatro instaladores
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_TAG: ${{ inputs.preview_tag }}
+        shell: bash
+        run: |
+          [[ $PREVIEW_TAG =~ ^preview-[0-9]+\.[0-9]+\.[0-9]+(-r[1-9][0-9]*)?$ ]]
+          [[ $(gh release view "$PREVIEW_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isPrerelease and (.isDraft | not)') == true ]]
+          gh release download "$PREVIEW_TAG" --repo "$GITHUB_REPOSITORY" --dir input \
+            --pattern '*.msi' --pattern '*.deb' --pattern '*.pkg' --pattern '*.sha256' --pattern SHA256SUMS
+          cd input
+          [[ $(wc -l < SHA256SUMS) == 4 ]]
+          [[ $(grep -cE '^[a-f0-9]{64}  [A-Za-z0-9._-]+\.(msi|deb|pkg)$' SHA256SUMS) == 4 ]]
+          for pattern in '*.msi' '*.deb' '*-macos-x86_64.pkg' '*-macos-arm64.pkg'; do
+            mapfile -t packages < <(compgen -G "$pattern")
+            [[ ${#packages[@]} == 1 ]]
+            grep -Fqx "$(sha256sum "${packages[0]}")" SHA256SUMS
+            sha256sum --strict -c "${packages[0]}.sha256"
+          done
+          sha256sum --strict -c SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: instaladores-de-lanzamiento
+          path: input/
+          if-no-files-found: error
 
   windows:
     name: Firmar e instalar MSI de ensayo
-    needs: installers
+    needs: [installers, preview]
+    if: ${{ !cancelled() && (needs.installers.result == 'success' || needs.preview.result == 'success') }}
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
@@ -51,7 +89,8 @@ jobs:
 
   linux:
     name: Firmar e instalar el deb de ensayo
-    needs: installers
+    needs: [installers, preview]
+    if: ${{ !cancelled() && (needs.installers.result == 'success' || needs.preview.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -83,7 +122,8 @@ jobs:
 
   macos:
     name: Probar PKG con ejecutables ad hoc (${{ matrix.arch }})
-    needs: installers
+    needs: [installers, preview]
+    if: ${{ !cancelled() && (needs.installers.result == 'success' || needs.preview.result == 'success') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
@@ -120,7 +160,7 @@ jobs:
 
   apple-notary:
     name: Firmar con Developer ID y notarizar (${{ matrix.arch }})
-    if: github.ref == 'refs/heads/main' && inputs.notarize_macos
+    if: github.ref == 'refs/heads/main' && inputs.notarize_macos && !inputs.preview_tag
     needs: macos
     environment: release
     runs-on: ${{ matrix.runner }}

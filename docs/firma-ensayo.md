@@ -2,6 +2,8 @@
 
 Ejecuta **Firma y notarización de ensayo** en GitHub Actions en la rama principal. El flujo construye los cuatro instaladores con el flujo de preparación, comprueba SHA-256 y publica su evidencia como artefactos de Actions.
 
+Para repetir el ensayo sobre un conjunto ya publicado, selecciona la etiqueta del prelanzamiento en `preview_tag`. El flujo descarga los instaladores del mismo repositorio y verifica sus sumas antes de firmarlos. Para solicitar notarización utiliza una compilación nueva y deja este campo vacío.
+
 | Plataforma | Comprobación de ensayo |
 | --- | --- |
 | Windows x64 | Firma Authenticode del MSI con un certificado efímero. SignTool comprueba la firma y el runner instala el MSI y verifica la versión del motor. La confianza temporal se retira al terminar. La regresión de Windows prueba por separado la actualización automática con manifiesto local firmado. |
