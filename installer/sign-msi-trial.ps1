@@ -24,9 +24,12 @@ $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject ('CN=ArtCraft S
     -CertStoreLocation 'Cert:\CurrentUser\My' -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -NotAfter (Get-Date).AddDays(1)
 $thumb = $cert.Thumbprint
 $public = Join-Path $out 'artcraft-msi-ensayo.cer'
+$trust = "Cert:\LocalMachine\Root\$thumb"
+$certutil = Join-Path $env:SystemRoot 'System32/certutil.exe'
 try {
     [IO.File]::WriteAllBytes($public, $cert.RawData)
-    Import-Certificate -FilePath $public -CertStoreLocation 'Cert:\CurrentUser\Root' | Out-Null
+    & $certutil -f -addstore Root $public
+    if (!(Test-Path -LiteralPath $trust)) { throw 'No se registró la confianza temporal.' }
     & $tool sign /sha1 $thumb /s My /fd SHA256 $signed
     & $tool verify /pa $signed
     $signature = Get-AuthenticodeSignature -LiteralPath $signed
@@ -38,6 +41,10 @@ try {
     $verify = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts/verify-windows-release.ps1'
     & $verify -Smoke -UpgradeMsi $signed -UpgradeVersion $version -TestDir (Join-Path $env:RUNNER_TEMP 'install-signed-smoke')
 } finally {
-    Remove-Item -LiteralPath "Cert:\CurrentUser\Root\$thumb" -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath "Cert:\CurrentUser\My\$thumb" -DeleteKey -ErrorAction SilentlyContinue
+    try {
+        if (Test-Path -LiteralPath $trust) { & $certutil -delstore Root $thumb }
+        if (Test-Path -LiteralPath $trust) { throw 'No se retiró la confianza temporal.' }
+    } finally {
+        Remove-Item -LiteralPath "Cert:\CurrentUser\My\$thumb" -DeleteKey -ErrorAction SilentlyContinue
+    }
 }
