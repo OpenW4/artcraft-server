@@ -1,5 +1,5 @@
 use crate::{
-    catalog::{self, PackageFormat, Release},
+    catalog::{self, PackageFormat},
     data_root::DataRoot,
     engine::{Installation, Inventory},
     executable::{lock_verified, package_path},
@@ -30,7 +30,6 @@ impl Queue {
         let store = JobStore::open(root)?;
         let worker_store = JobStore::open(root)?;
         let inventory = Store::open(root)?;
-        let releases = catalog::releases()?;
         store.recover()?;
         let worker_root = jobs.clone();
         let state_root = root.to_owned();
@@ -43,7 +42,6 @@ impl Queue {
                     state_root,
                     store: worker_store,
                     inventory,
-                    releases,
                     adapter: Headless,
                 }
                 .run();
@@ -122,7 +120,6 @@ struct Worker {
     state_root: PathBuf,
     store: JobStore,
     inventory: Store,
-    releases: Vec<Release>,
     adapter: Headless,
 }
 
@@ -216,8 +213,8 @@ impl Worker {
     }
 
     fn executable(&self, step: &Step) -> Result<(PathBuf, File)> {
-        let release = self
-            .releases
+        let releases = catalog::releases(&self.state_root)?;
+        let release = releases
             .iter()
             .find(|release| {
                 release.app == step.operation.app()

@@ -1,0 +1,207 @@
+name: Firma y notarización de ensayo
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/signing-trial.yml'
+      - 'installer/sign-*-trial.*'
+  workflow_dispatch:
+    inputs:
+      notarize_macos:
+        description: Usar Developer ID y solicitar notarización a Apple
+        type: boolean
+        default: false
+      preview_tag:
+        description: Etiqueta opcional de un prelanzamiento existente para reutilizar sus instaladores
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  installers:
+    if: ${{ !inputs.preview_tag }}
+    uses: ./.github/workflows/prepare-release.yml
+
+  preview:
+    name: Verificar instaladores del prelanzamiento
+    if: ${{ inputs.preview_tag && !inputs.notarize_macos }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Descargar y comprobar los cuatro instaladores
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_TAG: ${{ inputs.preview_tag }}
+        shell: bash
+        run: |
+          [[ $PREVIEW_TAG =~ ^preview-[0-9]+\.[0-9]+\.[0-9]+(-r[1-9][0-9]*)?$ ]]
+          [[ $(gh release view "$PREVIEW_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease --jq '.isPrerelease and (.isDraft | not)') == true ]]
+          gh release download "$PREVIEW_TAG" --repo "$GITHUB_REPOSITORY" --dir input \
+            --pattern '*.msi' --pattern '*.deb' --pattern '*.pkg' --pattern '*.sha256' --pattern SHA256SUMS
+          cd input
+          sed -i 's/\r$//' SHA256SUMS ./*.sha256
+          [[ $(wc -l < SHA256SUMS) == 4 ]]
+          [[ $(grep -cE '^[a-f0-9]{64}  [A-Za-z0-9._-]+\.(msi|deb|pkg)$' SHA256SUMS) == 4 ]]
+          for pattern in '*.msi' '*.deb' '*-macos-x86_64.pkg' '*-macos-arm64.pkg'; do
+            mapfile -t packages < <(compgen -G "$pattern")
+            [[ ${#packages[@]} == 1 ]]
+            grep -Fqx "$(sha256sum "${packages[0]}")" SHA256SUMS
+            sha256sum --strict -c "${packages[0]}.sha256"
+          done
+          sha256sum --strict -c SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: instaladores-de-lanzamiento
+          path: input/
+          if-no-files-found: error
+
+  windows:
+    name: Firmar e instalar MSI de ensayo
+    needs: [installers, preview]
+    if: ${{ !cancelled() && (needs.installers.result == 'success' || needs.preview.result == 'success') }}
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: instaladores-de-lanzamiento
+          path: input
+      - name: Verificar entrada y probar Authenticode
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $packages = @(Get-ChildItem -LiteralPath input -Filter '*.msi' -File)
+          if ($packages.Count -ne 1) { throw 'Se esperaba exactamente un MSI.' }
+          $file = $packages[0].FullName
+          $expected = ((Get-Content -Raw "$file.sha256").Trim() -split '\s+')[0]
+          if ((Get-FileHash -LiteralPath $file).Hash -ine $expected) { throw 'SHA-256 del MSI de entrada incorrecto.' }
+          New-Item -ItemType Directory -Path signed | Out-Null
+          ./installer/sign-msi-trial.ps1 -Package $file -OutputDir signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: firma-ensayo-windows-x64
+          path: signed/
+          if-no-files-found: error
+
+  linux:
+    name: Firmar e instalar el deb de ensayo
+    needs: [installers, preview]
+    if: ${{ !cancelled() && (needs.installers.result == 'success' || needs.preview.result == 'success') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: instaladores-de-lanzamiento
+          path: input
+      - name: Verificar OpenPGP e instalar el paquete firmado
+        shell: bash
+        run: |
+          (cd input && sha256sum -c SHA256SUMS)
+          set -- input/*.deb
+          [[ $# == 1 && -f $1 ]]
+          mkdir signed
+          bash installer/sign-deb-trial.sh "$1" signed
+          package="signed/$(basename "$1")"
+          sudo -n dpkg -i "$package"
+          version=$(dpkg-deb -f "$package" Version)
+          [[ "$(craft-server --version)" == "craft-server ${version%-*}" ]]
+          [[ "$(craftctl --version)" == "craftctl ${version%-*}" ]]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: firma-ensayo-linux-x64
+          path: signed/
+          if-no-files-found: error
+
+  macos:
+    name: Probar PKG con ejecutables ad hoc (${{ matrix.arch }})
+    needs: [installers, preview]
+    if: ${{ !cancelled() && (needs.installers.result == 'success' || needs.preview.result == 'success') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: instaladores-de-lanzamiento
+          path: input
+      - name: Firmar y probar la instalación del PKG
+        env:
+          PACKAGE_ARCH: ${{ matrix.arch }}
+        shell: bash
+        run: |
+          (cd input && shasum -a 256 -c SHA256SUMS)
+          set -- input/*-macos-"$PACKAGE_ARCH".pkg
+          [[ $# == 1 && -f $1 ]]
+          mkdir signed
+          bash installer/sign-macos-trial.sh adhoc "$1" signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ensayo-macos-adhoc-${{ matrix.arch }}
+          path: signed/
+          if-no-files-found: error
+
+  apple-notary:
+    name: Firmar con Developer ID y notarizar (${{ matrix.arch }})
+    if: github.ref == 'refs/heads/main' && inputs.notarize_macos && !inputs.preview_tag
+    needs: macos
+    environment: release
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: instaladores-de-lanzamiento
+          path: input
+      - name: Firmar y probar la instalación del PKG
+        env:
+          PACKAGE_ARCH: ${{ matrix.arch }}
+          MACOS_APPLICATION_P12_BASE64: ${{ secrets.MACOS_APPLICATION_P12_BASE64 }}
+          MACOS_INSTALLER_P12_BASE64: ${{ secrets.MACOS_INSTALLER_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+          MACOS_APPLICATION_ID: ${{ vars.MACOS_APPLICATION_ID }}
+          MACOS_INSTALLER_ID: ${{ vars.MACOS_INSTALLER_ID }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+        shell: bash
+        run: |
+          (cd input && shasum -a 256 -c SHA256SUMS)
+          set -- input/*-macos-"$PACKAGE_ARCH".pkg
+          [[ $# == 1 && -f $1 ]]
+          mkdir signed
+          bash installer/sign-macos-trial.sh developer-id "$1" signed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ensayo-macos-notarizado-${{ matrix.arch }}
+          path: signed/
+          if-no-files-found: error

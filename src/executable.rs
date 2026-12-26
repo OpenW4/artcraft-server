@@ -23,15 +23,23 @@ pub(crate) fn scrub_command(command: &mut Command) {
 }
 
 #[cfg(windows)]
-pub(crate) fn child_environment() -> Vec<u16> {
+pub(crate) fn child_environment(overrides: &[(&str, String)]) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     let mut variables: Vec<_> = std::env::vars_os()
         .filter(|(key, _)| {
             !CHILD_SECRETS
                 .into_iter()
                 .any(|secret| key.to_string_lossy().eq_ignore_ascii_case(secret))
+                && !overrides
+                    .iter()
+                    .any(|(name, _)| key.to_string_lossy().eq_ignore_ascii_case(name))
         })
         .collect();
+    variables.extend(
+        overrides
+            .iter()
+            .map(|(name, value)| ((*name).into(), value.as_str().into())),
+    );
     variables.sort_by_cached_key(|(key, _)| key.to_string_lossy().to_uppercase());
     let mut block = Vec::new();
     for (key, value) in variables {

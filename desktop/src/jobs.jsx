@@ -79,28 +79,30 @@ export function JobsView({ jobs, selected, onSelect, busy, changeJob }) {
   </div>;
 }
 
-export function ApplicationsView({ apps, busy, manage, packageTask }) {
+export function ApplicationsView({ apps, busy, manage, packageTask, updates }) {
   const [formats, setFormats] = useState({});
   return <div className="application-grid">{apps.map(app => {
     const [name, subtitle] = applications[app.app] ?? [app.app, ""];
     const current = app.managed_files_present;
     const operation = current && app.update_available ? "update" : "install";
-    const format = formats[app.app] ?? app.managed?.format ?? "zip";
+    const local = app.catalog_version.includes("+local.");
+    const format = local ? "zip" : formats[app.app] ?? app.managed?.format ?? "zip";
+    const updating = updates.some(item => item.app === app.app && ["checking", "updating", "waiting"].includes(item.phase));
     return <section className="panel application" key={app.app}>
       <AppMark name={app.app} />
       <div><h2>{name}</h2><p className="muted">{subtitle}</p></div>
       <div className="app-info"><span>Versión del catálogo</span><b>{app.catalog_version}</b></div>
       <div className="app-info"><span>Versión activa</span><b>{current ? app.managed.version + " · " + (app.managed.format ?? "zip").toUpperCase() : "Pendiente"}</b></div>
       {app.detected_paths.length > 0 && <small className="muted">{app.detected_paths.length} rutas detectadas</small>}
-      {(!current || app.update_available) && <label className="package-choice">Formato
+      {(!current || app.update_available) && !local && <label className="package-choice">Formato
         <select aria-label={"Formato de " + name} disabled={busy} value={format}
           onChange={event => setFormats({ ...formats, [app.app]: event.target.value })}>
           <option value="zip">ZIP portátil</option><option value="msi">MSI administrado</option>
         </select>
       </label>}
       <div className="package-actions">
-        {(!current || app.update_available) && <button className="secondary" disabled={busy}
-          onClick={() => manage(app.app, operation, format)}>{operation === "update" ? "Actualizar" : "Instalar"}</button>}
+        {(!current || app.update_available) && <button className="secondary" disabled={busy || updating}
+          onClick={() => manage(app.app, operation, format, app.catalog_version)}>{operation === "update" ? "Actualizar" : "Instalar"}</button>}
         {current && !app.update_available && <span className="status completed"><i />Al día</span>}
         {app.managed_files_present && <button disabled={busy} onClick={() => manage(app.app, "open", null)}>Abrir</button>}
         {app.rollback_available && <button className="quiet" disabled={busy} onClick={() => manage(app.app, "rollback", null)}>Revertir</button>}

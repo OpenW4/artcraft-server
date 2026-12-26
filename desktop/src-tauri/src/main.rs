@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assistant;
+#[cfg(windows)]
+mod native_tabs;
 
 use artcraft_server::{
     engine::PackageFormat,
@@ -15,10 +17,14 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+#[cfg(windows)]
+use tauri::Manager;
 use tauri::State;
 
 struct Desktop {
     root: PathBuf,
+    #[cfg(windows)]
+    tabs: std::sync::Arc<native_tabs::Tabs>,
 }
 
 type CommandResult<T> = Result<T, String>;
@@ -38,6 +44,24 @@ async fn request(root: PathBuf, action: Action) -> CommandResult<Value> {
 #[tauri::command]
 async fn snapshot(state: State<'_, Desktop>) -> CommandResult<Value> {
     request(state.root.clone(), Action::Dashboard).await
+}
+
+#[tauri::command]
+async fn publish_preferences(
+    state: State<'_, Desktop>,
+    preferences: artcraft_server::live_preferences::LivePreferences,
+    initialize: Option<bool>,
+) -> CommandResult<()> {
+    let root = state.root.clone();
+    blocking(move || {
+        if initialize.unwrap_or(false) {
+            preferences.initialize(&root)
+        } else {
+            preferences.publish(&root)
+        }
+        .map_err(|error| format!("{error:#}"))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -62,32 +86,81 @@ async fn change_job(state: State<'_, Desktop>, id: String, retry: bool) -> Comma
 #[tauri::command]
 async fn manage_package(
     state: State<'_, Desktop>,
+    window: tauri::WebviewWindow,
     app: String,
     operation: String,
     format: Option<PackageFormat>,
+    preferences: Option<[String; 5]>,
+    version: Option<String>,
+    source: Option<PathBuf>,
 ) -> CommandResult<Value> {
     let action = match operation.as_str() {
         "install" => Action::Install {
             app,
-            version: None,
+            version,
             format,
-            source: None,
+            source,
             force: false,
         },
-        "update" => Action::Update {
+        "update" => Action::PanelUpdate {
             app,
-            version: None,
+            version: version.ok_or("Selecciona una versión del catálogo")?,
             format,
-            source: None,
+            source,
         },
         "rollback" => Action::Rollback { app, version: None },
         "open" => {
             let root = state.root.clone();
-            let target = request(root.clone(), Action::AppTarget { app }).await?;
+            let target = request(root.clone(), Action::AppTarget { app: app.clone() })
+                .await
+                .map_err(|error| {
+                    if error.contains("unknown variant `app_target`") {
+                        "El motor activo es anterior a este panel. Abre el panel con el directorio de datos de ensayo o actualiza el motor de esa instalación.".into()
+                    } else {
+                        error
+                    }
+                })?;
             let target = serde_json::from_value(target).map_err(|error| error.to_string())?;
+            let in_tab = preferences
+                .as_ref()
+                .is_some_and(|values| values[4] == "tab");
+            #[cfg(windows)]
+            let host = if in_tab {
+                Some((
+                    window.hwnd().map_err(|error| error.to_string())?.0 as isize,
+                    state.tabs.clone(),
+                ))
+            } else {
+                None
+            };
+            #[cfg(not(windows))]
+            if in_tab {
+                return Err("Las pestañas de aplicaciones requieren Windows.".into());
+            }
             let pid = blocking(move || {
-                artcraft_server::engine::launch_app(&root, &target)
-                    .map_err(|error| format!("{error:#}"))
+                let variables = preferences
+                    .map(|values| {
+                        [
+                            "ARTCRAFT_USER_NAME",
+                            "ARTCRAFT_UI_LANGUAGE",
+                            "ARTCRAFT_UI_SCALE",
+                            "ARTCRAFT_UI_THEME",
+                            "ARTCRAFT_OPEN_MODE",
+                        ]
+                        .into_iter()
+                        .zip(values)
+                        .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let pid = artcraft_server::engine::launch_app_with_preferences(
+                    &root, &target, &variables,
+                )
+                .map_err(|error| format!("{error:#}"))?;
+                #[cfg(windows)]
+                if let Some((hwnd, tabs)) = host {
+                    tabs.attach(app, pid, hwnd)?;
+                }
+                Ok(pid)
             })
             .await?;
             return Ok(serde_json::json!({"pid": pid}));
@@ -95,6 +168,50 @@ async fn manage_package(
         _ => return Err("Operación de paquetes inválida.".into()),
     };
     request(state.root.clone(), action).await
+}
+
+#[tauri::command]
+fn layout_tab(
+    state: State<'_, Desktop>,
+    app: Option<String>,
+    bounds: Option<[i32; 4]>,
+) -> CommandResult<()> {
+    #[cfg(windows)]
+    return state.tabs.layout(app.as_deref(), bounds);
+    #[cfg(not(windows))]
+    Ok(())
+}
+
+#[tauri::command]
+fn detach_tab(state: State<'_, Desktop>, app: String) -> CommandResult<()> {
+    #[cfg(windows)]
+    return state.tabs.detach(&app);
+    #[cfg(not(windows))]
+    Ok(())
+}
+
+#[tauri::command]
+fn close_tab(state: State<'_, Desktop>, app: String) -> CommandResult<()> {
+    #[cfg(windows)]
+    return state.tabs.request_close(&app);
+    #[cfg(not(windows))]
+    Ok(())
+}
+
+#[tauri::command]
+fn focus_tab(state: State<'_, Desktop>, app: String, requested: bool) -> CommandResult<bool> {
+    #[cfg(windows)]
+    return state.tabs.focus(&app, requested);
+    #[cfg(not(windows))]
+    Ok(false)
+}
+
+#[tauri::command]
+fn open_tabs(state: State<'_, Desktop>) -> CommandResult<Vec<String>> {
+    #[cfg(windows)]
+    return state.tabs.open_apps();
+    #[cfg(not(windows))]
+    Ok(Vec::new())
 }
 
 #[tauri::command]
@@ -248,14 +365,59 @@ fn data_root() -> CommandResult<PathBuf> {
 
 fn main() {
     let root = data_root().expect("directorio de datos del panel");
-    tauri::Builder::default()
-        .manage(Desktop { root })
+    let builder = tauri::Builder::default().manage(Desktop {
+        root,
+        #[cfg(windows)]
+        tabs: Default::default(),
+    });
+    #[cfg(windows)]
+    let builder = builder.on_window_event(|window, event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let state = window.state::<Desktop>();
+            let tabs = state.tabs.clone();
+            let root = state.root.clone();
+            let window = window.clone();
+            tauri::async_runtime::spawn(async move {
+                let outcome = blocking(move || tabs.detach_for_shutdown()).await;
+                let result = match outcome {
+                    Ok(true) => window.destroy().map_err(|error| error.to_string()),
+                    Ok(false) => Ok(()),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = result {
+                    let _ = std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(root.join("msi-maintenance.log"))
+                        .and_then(|mut log| {
+                            std::io::Write::write_all(&mut log, format!("{error}\n").as_bytes())
+                        });
+                }
+            });
+        }
+    });
+    #[cfg(windows)]
+    let builder = builder.setup(|app| {
+        let panel = app
+            .get_webview_window("main")
+            .ok_or_else(|| std::io::Error::other("ventana principal no disponible"))?;
+        artcraft_server::desktop_shutdown::listen(move || panel.close().is_ok())?;
+        Ok(())
+    });
+    builder
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
+            publish_preferences,
             snapshot,
             submit,
             change_job,
             manage_package,
+            layout_tab,
+            detach_tab,
+            close_tab,
+            focus_tab,
+            open_tabs,
             start_engine,
             maintenance,
             assistant_propose,

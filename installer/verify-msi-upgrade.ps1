@@ -31,6 +31,7 @@ if (Test-Path -LiteralPath $TestDir) { throw 'Se requiere un directorio de prueb
 $TestDir = (New-Item -ItemType Directory -Path $TestDir).FullName
 $install = Join-Path $TestDir 'Programa aislado'
 $data = (New-Item -ItemType Directory -Path (Join-Path $TestDir 'Datos aislados')).FullName
+New-Item -ItemType File -Path (Join-Path $data 'disable-editor-updates') | Out-Null
 $allowed = (New-Item -ItemType Directory -Path (Join-Path $TestDir 'Entrada autorizada')).FullName
 $ctl = Join-Path $install 'craftctl.exe'
 $launcher = Join-Path $install 'artcraft-maintenance.exe'

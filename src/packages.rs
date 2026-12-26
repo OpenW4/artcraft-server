@@ -1,5 +1,5 @@
 use crate::{
-    catalog::Release,
+    catalog::{Release, upstream_version},
     engine::{Installation, PackageFormat, Packages},
     executable::{hash_file, lock_verified, managed_directory, package_path, scrub_command},
     msi,
@@ -30,7 +30,7 @@ impl Packages for ManagedPackages {
         format: PackageFormat,
         source: Option<&Path>,
     ) -> Result<Installation> {
-        install(&self.0, release, format, source)
+        stage(&self.0, release, format, source, |_| {})
     }
 
     fn verify(&self, installation: &Installation, release: &Release) -> Result<()> {
@@ -51,12 +51,28 @@ impl Packages for ManagedPackages {
     }
 }
 
-fn install(
+pub(crate) fn stage(
     root: &Path,
     release: &Release,
     format: PackageFormat,
     source: Option<&Path>,
+    progress: impl Fn(u8),
 ) -> Result<Installation> {
+    ensure!(
+        !release.digest(format).is_empty(),
+        "formato sin SHA-256 publicado"
+    );
+    progress(10);
+    if release.is_local() {
+        ensure!(
+            format == PackageFormat::Zip,
+            "la compilación local solo admite ZIP"
+        );
+        ensure!(
+            source.is_some(),
+            "indica el directorio de la compilación local"
+        );
+    }
     let archives = managed_directory(root, &["downloads"])?;
     let temporary = tempfile::tempdir_in(&archives)?;
     let archive = temporary.path().join(release.asset(format));
@@ -64,14 +80,21 @@ fn install(
         Some(directory) => {
             let input = File::open(directory.join(release.asset(format)))
                 .context("no se pudo abrir el paquete indicado")?;
+            let total = input.metadata()?.len();
+            ensure!(total <= MAX_PACKAGE, "paquete demasiado grande");
+            let mut copied = 0;
             let size = io::copy(
-                &mut input.take(MAX_PACKAGE + 1),
+                &mut ProgressReader(input.take(MAX_PACKAGE + 1), |count| {
+                    copied += count;
+                    progress(transfer_progress(copied, total));
+                }),
                 &mut File::create(&archive)?,
             )?;
             ensure!(size <= MAX_PACKAGE, "paquete demasiado grande");
         }
-        None => download(release, format, &archive)?,
+        None => download(release, format, &archive, &progress)?,
     }
+    progress(60);
     let mut file = File::open(&archive)?;
     let mut hasher = Sha256::new();
     let size = io::copy(
@@ -86,6 +109,7 @@ fn install(
     );
     file.seek(SeekFrom::Start(0))?;
 
+    progress(75);
     let versions = managed_directory(root, &["packages", &release.app, &release.version])?;
     let stage = tempfile::Builder::new()
         .prefix("package-")
@@ -103,6 +127,7 @@ fn install(
             msi::unpack(&archive, stage.path(), &path, release)?
         }
     };
+    progress(90);
     verify_cli(&cli, release)?;
     let cli_sha256 = Some(hash_file(&cli)?);
     let gui_sha256 = Some(hash_file(&gui)?);
@@ -131,12 +156,54 @@ impl io::Write for Sha256Writer<'_> {
     }
 }
 
-fn download(release: &Release, format: PackageFormat, destination: &Path) -> Result<()> {
+struct ProgressReader<R, F>(R, F);
+
+impl<R: Read, F: FnMut(u64)> Read for ProgressReader<R, F> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.0.read(buffer)?;
+        self.1(count as u64);
+        Ok(count)
+    }
+}
+
+fn transfer_progress(bytes: u64, total: u64) -> u8 {
+    10 + (bytes.min(total).saturating_mul(49) / total.max(1)) as u8
+}
+
+fn download_length(headers: &str) -> Option<u64> {
+    let mut length = None;
+    let mut transfer = false;
+    for line in headers.lines() {
+        if line.starts_with("HTTP/") {
+            transfer = matches!(line.split_whitespace().nth(1), Some("200" | "206"));
+            length = None;
+        } else if transfer && let Some((key, value)) = line.split_once(':') {
+            if key.eq_ignore_ascii_case("content-range") {
+                length = value
+                    .rsplit_once('/')
+                    .and_then(|(_, total)| total.trim().parse().ok());
+            } else if key.eq_ignore_ascii_case("content-length") && length.is_none() {
+                length = value.trim().parse().ok();
+            }
+        }
+    }
+    length
+}
+
+fn download(
+    release: &Release,
+    format: PackageFormat,
+    destination: &Path,
+    progress: &impl Fn(u8),
+) -> Result<()> {
     let system_root = env::var_os("SystemRoot").context("SystemRoot no está definido")?;
     let curl = PathBuf::from(system_root).join(r"System32\curl.exe");
     let url = release.url(format);
+    let headers = destination.with_extension("headers");
+    let mut reported = 10;
     for attempt in 1..=6 {
-        let output = Command::new(&curl)
+        let mut diagnostic = tempfile::tempfile()?;
+        let mut child = Command::new(&curl)
             .args([
                 "--disable",
                 "--fail",
@@ -158,21 +225,43 @@ fn download(release: &Release, format: PackageFormat, destination: &Path) -> Res
                 "--output",
             ])
             .arg(destination)
+            .arg("--dump-header")
+            .arg(&headers)
             .arg(&url)
             .stdin(Stdio::null())
-            .output()
+            .stdout(Stdio::null())
+            .stderr(diagnostic.try_clone()?)
+            .spawn()
             .context("no se pudo ejecutar curl.exe de Windows")?;
-        if output.status.success() {
+        let status = loop {
+            if let Some(status) = child.wait_timeout(Duration::from_millis(175))? {
+                break status;
+            }
+            if let Ok(text) = fs::read_to_string(&headers)
+                && let Some(total) = download_length(&text)
+                && let Ok(file) = destination.metadata()
+            {
+                let next = transfer_progress(file.len(), total);
+                if next > reported {
+                    progress(next);
+                    reported = next;
+                }
+            }
+        };
+        if status.success() {
             return Ok(());
         }
         let retryable = matches!(
-            output.status.code(),
+            status.code(),
             Some(6 | 7 | 18 | 22 | 28 | 35 | 52 | 55 | 56)
         );
         if attempt == 6 || !retryable {
+            diagnostic.seek(SeekFrom::Start(0))?;
+            let mut error = Vec::new();
+            diagnostic.take(4096).read_to_end(&mut error)?;
             bail!(
                 "descarga fallida: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
+                String::from_utf8_lossy(&error).trim()
             );
         }
         std::thread::sleep(Duration::from_secs(1));
@@ -271,7 +360,7 @@ fn verify_cli(cli: &Path, release: &Release) -> Result<()> {
     let mut bytes = Vec::new();
     log.take(4096).read_to_end(&mut bytes)?;
     let response = String::from_utf8_lossy(&bytes);
-    let expected = format!("{}-cli {}", release.app, release.version);
+    let expected = format!("{}-cli {}", release.app, upstream_version(&release.version));
     if !status.success() || !response.lines().any(|line| line.trim() == expected) {
         return Err(anyhow!(
             "prueba de versión fallida. Se esperaba {expected}; respuesta {response:?}"

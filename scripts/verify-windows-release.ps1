@@ -222,6 +222,8 @@ with sqlite3.connect((source / "inventory.sqlite3").as_uri() + "?mode=ro", uri=T
 '@ | py - $SeedDir $data
         if ($LASTEXITCODE) { throw 'No se pudo preparar el inventario verificado de ensayo' }
     }
+    New-Item -ItemType Directory -Path $data -Force | Out-Null
+    New-Item -ItemType File -Path (Join-Path $data 'disable-editor-updates') | Out-Null
     $firstMsi = if ($BaselineMsi) { $BaselineMsi } else { $UpgradeMsi }
     $firstVersion = if ($BaselineMsi) { $BaselineVersion } else { $UpgradeVersion }
     Invoke-Msi ('/i "'+$firstMsi+'" INSTALLFOLDER="'+$bin+'" ARTCRAFTDATADIR="'+$data+'"') "01-instalar-$firstVersion"

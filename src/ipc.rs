@@ -75,6 +75,12 @@ pub enum Action {
         app: String,
         version: Option<String>,
     },
+    PanelUpdate {
+        app: String,
+        version: String,
+        format: Option<PackageFormat>,
+        source: Option<PathBuf>,
+    },
     Update {
         app: String,
         version: Option<String>,
@@ -172,12 +178,39 @@ impl Read for TimedReader<'_> {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             self.stream.set_recv_timeout(Some(
                 self.deadline.saturating_duration_since(Instant::now()),
             ))?;
             self.stream.read(buffer)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // Use a short, normalized socket timeout while keeping the frame's
+            // absolute deadline. A socket timeout must never disable that deadline.
+            loop {
+                let remaining = self.deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "plazo de lectura IPC agotado",
+                    ));
+                }
+                let milliseconds = remaining.as_millis().clamp(1, 1000) as u64;
+                self.stream
+                    .set_recv_timeout(Some(Duration::from_millis(milliseconds)))?;
+                match self.stream.read(buffer) {
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::Interrupted
+                        ) => {}
+                    result => return result,
+                }
+            }
         }
     }
 }
@@ -221,10 +254,11 @@ fn dispatch(
     engine: &mut Engine<Store, ManagedPackages>,
     queue: &mut Queue,
     automation: &mut Automation,
-    root: &Path,
+    locks: &Arc<(DataRoot, fs::File)>,
     request: Request,
     token: &str,
 ) -> Result<Value> {
+    let root = &locks.0.path;
     ensure!(
         authorized(token, &request.token),
         "credenciales IPC inválidas"
@@ -233,6 +267,7 @@ fn dispatch(
         request.protocol == PROTOCOL,
         "versión de protocolo IPC incompatible"
     );
+    engine.reload_catalog(root)?;
     match request.action {
         Action::Shutdown => Ok(json!({"stopping": true})),
         Action::Status => Ok(
@@ -243,6 +278,7 @@ fn dispatch(
             "root": root,
             "pid": std::process::id(),
             "apps": engine.inventory()?,
+            "editor_update": crate::editor_update::status(),
             "jobs": queue.list(50)?,
             "automation": automation.policy(),
         })),
@@ -277,6 +313,24 @@ fn dispatch(
         Action::Rollback { app, version } => Ok(serde_json::to_value(
             engine.rollback(&app, version.as_deref())?,
         )?),
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        Action::PanelUpdate {
+            app,
+            version,
+            format,
+            source,
+        } => crate::editor_update::request_update(
+            root,
+            locks.clone(),
+            &app,
+            &version,
+            format,
+            source,
+        ),
+        #[cfg(not(all(windows, target_arch = "x86_64")))]
+        Action::PanelUpdate { .. } => {
+            bail!("la actualización de aplicaciones requiere Windows x64")
+        }
         Action::Update {
             app,
             version,
@@ -350,7 +404,7 @@ pub fn serve(root: &Path) -> Result<()> {
     let legacy_lock = data.engine_lock()?;
     // The worker keeps the locks until process exit even when Shutdown is acknowledged.
     let locks = Arc::new((data, legacy_lock));
-    let mut engine = Engine::new(Store::open(&root)?, ManagedPackages(root.clone()))?;
+    let mut engine = Engine::new(&root, Store::open(&root)?, ManagedPackages(root.clone()))?;
     let mut secret = [0_u8; 32];
     getrandom::fill(&mut secret)
         .map_err(|error| anyhow!("no se pudo generar el token IPC: {error}"))?;
@@ -370,6 +424,9 @@ pub fn serve(root: &Path) -> Result<()> {
     #[cfg(windows)]
     crate::server_update::schedule(&root);
 
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    crate::editor_update::schedule(&root, locks.clone());
+
     eprintln!(
         "ArtCraft Server {} · {}",
         env!("CARGO_PKG_VERSION"),
@@ -384,7 +441,7 @@ pub fn serve(root: &Path) -> Result<()> {
                 &mut engine,
                 &mut queue,
                 &mut automation,
-                &root,
+                &locks,
                 request,
                 &token,
             );

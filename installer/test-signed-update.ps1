@@ -17,6 +17,9 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     throw 'Ejecuta este ensayo en un runner hospedado de GitHub'
 }
 if (Test-Path -LiteralPath 'HKCU:\Software\ArtCraftServer') { throw 'El ensayo requiere un perfil sin ArtCraft Server instalado' }
+$candidate = & (Join-Path $CandidateBin 'craft-server.exe') --version
+if ($candidate -notmatch '^craft-server (\d+\.\d+\.\d+)$') { throw 'Versión de candidata inválida' }
+$version = $Matches[1]
 $output = (New-Item -ItemType Directory -Path $OutputDir).FullName
 $fixtures = (Resolve-Path -LiteralPath $Fixtures).Path
 $source = (Resolve-Path -LiteralPath $BaselineSource).Path
@@ -46,10 +49,10 @@ try {
         Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR "release/$name.exe") -Destination $baseline -Force
     }
     $old = Join-Path $output 'ArtCraftServer-0.9.0-test.msi'
-    $signed = Join-Path $output 'ArtCraftServer-0.10.0-signed-test.msi'
-    $unsigned = Join-Path $output 'ArtCraftServer-0.10.0-unsigned-test.msi'
+    $signed = Join-Path $output "ArtCraftServer-$version-signed-test.msi"
+    $unsigned = Join-Path $output "ArtCraftServer-$version-unsigned-test.msi"
     $null = & "$PSScriptRoot/build-msi.ps1" -WixDir $WixDir -BinDir $baseline -Output $old -Version 0.9.0
-    $null = & "$PSScriptRoot/build-msi.ps1" -WixDir $WixDir -BinDir $CandidateBin -Output $signed -Version 0.10.0
+    $null = & "$PSScriptRoot/build-msi.ps1" -WixDir $WixDir -BinDir $CandidateBin -Output $signed -Version $version
     Copy-Item -LiteralPath $signed -Destination $unsigned
     & $signtool sign /sha1 $thumbprint /s My /fd SHA256 $signed
     $cer = Join-Path $output 'test-signer.cer'

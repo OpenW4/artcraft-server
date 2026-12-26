@@ -1,6 +1,12 @@
 name: Preparar instaladores de lanzamiento
 
 on:
+  workflow_call:
+    inputs:
+      package_revision:
+        description: Revisión del .deb y los .pkg
+        type: string
+        default: '2'
   pull_request:
     paths:
       - '.github/workflows/prepare-release.yml'

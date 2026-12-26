@@ -264,14 +264,18 @@ mod windows {
         Ok(found)
     }
 
-    unsafe extern "system" fn close_window(window: HWND, expected: LPARAM) -> i32 {
+    struct CloseRequest {
+        pid: u32,
+        posted: bool,
+    }
+
+    unsafe extern "system" fn close_window(window: HWND, request: LPARAM) -> i32 {
+        let request = unsafe { &mut *(request as *mut CloseRequest) };
         let mut pid = 0;
         unsafe {
             GetWindowThreadProcessId(window, &mut pid);
-        }
-        if pid == expected as u32 {
-            unsafe {
-                PostMessageW(window, WM_CLOSE, 0, 0);
+            if pid == request.pid && PostMessageW(window, WM_CLOSE, 0, 0) != 0 {
+                request.posted = true;
             }
         }
         1
@@ -279,10 +283,29 @@ mod windows {
 
     pub fn close_desktop(path: &Path) -> Result<()> {
         for process in installed_processes(path, false)? {
-            unsafe {
-                EnumWindows(Some(close_window), process.pid as LPARAM);
+            if !artcraft_server::desktop_shutdown::request(process.pid)? {
+                let mut request = CloseRequest {
+                    pid: process.pid,
+                    posted: false,
+                };
+                unsafe {
+                    EnumWindows(
+                        Some(close_window),
+                        (&mut request as *mut CloseRequest) as LPARAM,
+                    );
+                }
+                if !request.posted {
+                    ensure!(
+                        process.wait(0)?,
+                        "Windows Installer no pudo solicitar el cierre al panel activo"
+                    );
+                    continue;
+                }
             }
-            ensure!(process.wait(10000)?, "cierra el panel antes de actualizar");
+            ensure!(
+                process.wait(20000)?,
+                "el panel no completó el cierre seguro; se canceló la actualización"
+            );
         }
         Ok(())
     }

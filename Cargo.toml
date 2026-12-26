@@ -1,6 +1,6 @@
 [package]
 name = "artcraft-server"
-version = "0.10.0"
+version = "0.10.8"
 edition = "2024"
 rust-version = "1.89"
 
@@ -30,6 +30,7 @@ zip = { version = "2.4", default-features = false, features = ["deflate"] }
 getrandom = "0.3"
 
 [target.'cfg(windows)'.dependencies]
+toml = "1"
 widestring = "1"
 winreg = "0.56"
 
