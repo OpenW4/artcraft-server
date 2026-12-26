@@ -178,12 +178,39 @@ impl Read for TimedReader<'_> {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             self.stream.set_recv_timeout(Some(
                 self.deadline.saturating_duration_since(Instant::now()),
             ))?;
             self.stream.read(buffer)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // Use a short, normalized socket timeout while keeping the frame's
+            // absolute deadline. A socket timeout must never disable that deadline.
+            loop {
+                let remaining = self.deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "plazo de lectura IPC agotado",
+                    ));
+                }
+                let milliseconds = remaining.as_millis().clamp(1, 1000) as u64;
+                self.stream
+                    .set_recv_timeout(Some(Duration::from_millis(milliseconds)))?;
+                match self.stream.read(buffer) {
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::WouldBlock
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::Interrupted
+                        ) => {}
+                    result => return result,
+                }
+            }
         }
     }
 }
