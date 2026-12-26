@@ -1,6 +1,10 @@
 name: Firma y notarización de ensayo
 
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/signing-trial.yml'
+      - 'installer/sign-*-trial.*'
   workflow_dispatch:
     inputs:
       notarize_macos:
