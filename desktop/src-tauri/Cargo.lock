@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "artcraft-desktop"
-version = "0.10.0"
+version = "0.10.8"
 dependencies = [
  "anyhow",
  "artcraft-server",
@@ -109,11 +109,12 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "artcraft-server"
-version = "0.10.0"
+version = "0.10.8"
 dependencies = [
  "anyhow",
  "clap",
@@ -124,6 +125,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "toml",
  "wait-timeout",
  "widestring",
  "windows-sys 0.61.2",

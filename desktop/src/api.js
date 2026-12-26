@@ -16,7 +16,15 @@ export const api = {
   chooseBackup: () => open({ multiple: false, title: "Elegir copia de seguridad", filters: zipFilter }),
   saveBackup: () => save({ defaultPath: "ArtCraft-Server-copia.zip", filters: zipFilter }),
   saveDiagnostics: () => save({ defaultPath: "ArtCraft-Server-diagnostico.json", filters: [{ name: "JSON", extensions: ["json"] }] }),
-  managePackage: (app, operation, format) => invoke("manage_package", { app, operation, format }),
+  choosePackageSource: () => open({ directory: true, multiple: false, title: "Carpeta del ZIP verificado" }),
+  managePackage: (app, operation, format, preferences = null, version = null, source = null) =>
+    invoke("manage_package", { app, operation, format, preferences, version, source }),
+  layoutTab: (app = null, bounds = null) => invoke("layout_tab", { app, bounds }),
+  detachTab: app => invoke("detach_tab", { app }),
+  closeTab: app => invoke("close_tab", { app }),
+  focusTab: (app, requested) => invoke("focus_tab", { app, requested }),
+  publishPreferences: (preferences, initialize) => invoke("publish_preferences", { preferences, initialize }),
+  openTabs: () => invoke("open_tabs"),
   submit: (workflow, inputs) => invoke("submit", { workflow, inputs }),
   changeJob: (id, retry) => invoke("change_job", { id, retry }),
   choose: (flow) => open({

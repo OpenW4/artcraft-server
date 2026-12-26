@@ -12,7 +12,7 @@ use std::{
 
 pub use crate::catalog::PackageFormat;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Installation {
     pub version: String,
     pub sha256: String,
@@ -85,7 +85,7 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
         })
     }
 
-    pub(crate) fn new(inventory: I, packages: P) -> Result<Self> {
+    pub(crate) fn new(root: &Path, inventory: I, packages: P) -> Result<Self> {
         ensure!(
             cfg!(any(
                 all(windows, target_arch = "x86_64"),
@@ -95,10 +95,15 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
             "el motor requiere Windows x64, Linux o macOS"
         );
         Ok(Self {
-            releases: catalog::releases()?,
+            releases: catalog::releases(root)?,
             inventory,
             packages,
         })
+    }
+
+    pub(crate) fn reload_catalog(&mut self, root: &Path) -> Result<()> {
+        self.releases = catalog::releases(root)?;
+        Ok(())
     }
 
     fn release(&self, app: &str, version: Option<&str>) -> Result<&Release> {
@@ -124,11 +129,22 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
                 continue;
             }
             let managed = self.inventory.active(&release.app)?;
+            let offer = if managed
+                .as_ref()
+                .is_some_and(|active| active.version.contains("+local."))
+            {
+                self.releases
+                    .iter()
+                    .find(|item| item.app == release.app && item.is_local())
+                    .unwrap_or(release)
+            } else {
+                release
+            };
             let mut update_available = false;
             let mut rollback_available = false;
             if let Some(active) = &managed {
                 let version = version_key(&active.version)?;
-                update_available = version_key(&release.version)? > version;
+                update_available = version_key(&offer.version)? > version;
                 rollback_available =
                     self.inventory
                         .history(&release.app)?
@@ -140,7 +156,7 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
             }
             inventory.push(InventoryEntry {
                 app: release.app.clone(),
-                catalog_version: release.version.clone(),
+                catalog_version: offer.version.clone(),
                 managed_files_present: managed.as_ref().is_some_and(Installation::present),
                 managed,
                 detected_paths: discovery::detect(release),
@@ -196,6 +212,7 @@ impl<I: Inventory, P: Packages> Engine<I, P> {
             ensure!(!update, "instala la aplicación antes de actualizarla");
         }
         let format = format
+            .or_else(|| release.is_local().then_some(PackageFormat::Zip))
             .or_else(|| active.as_ref().map(|item| item.format))
             .unwrap_or_default();
         if let Some(path) = source {
@@ -271,7 +288,7 @@ pub struct LaunchTarget {
 
 impl LaunchTarget {
     pub(crate) fn verified(&self, root: &Path) -> Result<(PathBuf, fs::File)> {
-        let release = catalog::releases()?
+        let release = catalog::releases(root)?
             .into_iter()
             .find(|release| release.app == self.app && release.version == self.version)
             .context("aplicación fuera del catálogo")?;
@@ -281,8 +298,16 @@ impl LaunchTarget {
     }
 }
 
-#[cfg(windows)]
 pub fn launch_app(root: &Path, target: &LaunchTarget) -> Result<u32> {
+    launch_app_with_preferences(root, target, &[])
+}
+
+#[cfg(windows)]
+pub fn launch_app_with_preferences(
+    root: &Path,
+    target: &LaunchTarget,
+    preferences: &[(&str, String)],
+) -> Result<u32> {
     use std::{
         io,
         os::windows::io::{FromRawHandle, OwnedHandle},
@@ -294,15 +319,92 @@ pub fn launch_app(root: &Path, target: &LaunchTarget) -> Result<u32> {
         PROCESS_INFORMATION, STARTUPINFOW,
     };
 
+    let _activation = crate::data_root::lock_editor(root, &target.app)?;
+    let active = crate::store::Store::open(root)?.active(&target.app)?;
+    ensure!(
+        active.is_some_and(|item| item.version == target.version
+            && item.gui == target.path
+            && item.gui_sha256.as_deref() == Some(target.sha256.as_str())),
+        "la versión activa cambió; vuelve a abrir la aplicación"
+    );
     let (executable, _guard) = target.verified(root)?;
-    let environment = crate::executable::child_environment();
+    ensure!(
+        preferences.iter().all(|(name, value)| matches!(
+            *name,
+            "ARTCRAFT_USER_NAME"
+                | "ARTCRAFT_UI_LANGUAGE"
+                | "ARTCRAFT_UI_SCALE"
+                | "ARTCRAFT_UI_THEME"
+                | "ARTCRAFT_OPEN_MODE"
+        ) && !value.contains('\0')),
+        "preferencias de arranque inválidas"
+    );
+    let mut variables = preferences.to_vec();
+    let upstream_version = catalog::upstream_version(&target.version);
+    if !preferences.is_empty() {
+        let path = crate::live_preferences::path(root)?;
+        let path = path
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("La ruta de preferencias compartidas no es UTF-8."))?;
+        variables.push(("ARTCRAFT_LIVE_PREFERENCES", path));
+    }
+    if target.app == "notecraft"
+        && matches!(upstream_version, "0.0.34" | "0.0.37")
+        && !preferences.is_empty()
+    {
+        let profile = crate::app_preferences::note_profile(root, preferences)?;
+        let profile = profile
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("La ruta de ajustes de NoteCraft no es UTF-8."))?;
+        variables.push(("NOTECRAFT_SETTINGS", profile));
+    }
+    if matches!(target.app.as_str(), "gridcraft" | "deckcraft")
+        && upstream_version == "0.20.0"
+        && !preferences.is_empty()
+    {
+        let profile = crate::app_preferences::office_profile(root, &target.app, preferences)?;
+        let profile = profile
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("La ruta de ajustes de la aplicación no es UTF-8."))?;
+        variables.push(("APPDATA", profile));
+    }
+    let config = match (target.app.as_str(), upstream_version) {
+        ("wordcraft", "0.21.0" | "0.22.0") => Some(("WORDCRAFT_PROFILE_DIR", "WordCraft")),
+        ("pdfcraft", "0.23.2") => Some(("PDFCRAFT_CONFIG_DIR", "PdfCraft")),
+        _ => None,
+    };
+    if let Some((name, folder)) = config.filter(|_| !preferences.is_empty()) {
+        let profile = crate::app_preferences::toml_profile(root, name, folder, preferences)?;
+        let profile = profile
+            .into_os_string()
+            .into_string()
+            .map_err(|_| anyhow::anyhow!("La ruta de ajustes de la aplicación no es UTF-8."))?;
+        variables.push((name, profile));
+    }
+    let environment = crate::executable::child_environment(&variables);
     let parent = executable.parent().context("ruta de aplicación inválida")?;
     let directory = U16CString::from_os_str(parent)?;
     let application = U16CString::from_os_str(&executable)?;
     let mut command_line = Vec::with_capacity(application.len() + 3);
     command_line.push(u16::from(b'"'));
     command_line.extend_from_slice(application.as_slice());
-    command_line.extend([u16::from(b'"'), 0]);
+    command_line.push(u16::from(b'"'));
+    // These catalog releases accept UI overrides independently of their saved preferences.
+    if target.app == "pdfcraft" && matches!(upstream_version, "0.23.1" | "0.23.2") {
+        for (name, value) in preferences {
+            let argument = match (*name, value.as_str()) {
+                ("ARTCRAFT_UI_LANGUAGE", "en" | "es") => " --language ",
+                ("ARTCRAFT_UI_THEME", "system" | "light" | "dark") => " --theme ",
+                _ => continue,
+            };
+            command_line.extend(argument.encode_utf16());
+            command_line.extend(value.encode_utf16());
+        }
+    }
+    command_line.push(0);
     let startup = STARTUPINFOW {
         cb: size_of::<STARTUPINFOW>() as u32,
         ..Default::default()
@@ -333,6 +435,10 @@ pub fn launch_app(root: &Path, target: &LaunchTarget) -> Result<u32> {
 }
 
 #[cfg(not(windows))]
-pub fn launch_app(_: &Path, _: &LaunchTarget) -> Result<u32> {
+pub fn launch_app_with_preferences(
+    _: &Path,
+    _: &LaunchTarget,
+    _: &[(&str, String)],
+) -> Result<u32> {
     anyhow::bail!("el lanzador de aplicaciones requiere Windows")
 }

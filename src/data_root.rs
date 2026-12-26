@@ -61,6 +61,19 @@ fn lock_file(path: &Path) -> Result<File> {
     Ok(file)
 }
 
+#[cfg(windows)]
+pub(crate) fn lock_editor(root: &Path, app: &str) -> Result<File> {
+    let root = fs::canonicalize(root)?;
+    let directory = crate::executable::managed_directory(&root, &["editor-locks", app])?;
+    let guard = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join("activation.lock"))?;
+    guard.lock()?;
+    Ok(guard)
+}
+
 /// Creates the store under the same lifecycle lock used by backups and restores.
 pub fn prepare_launch_directory(root: &Path) -> Result<()> {
     if !root.is_dir() {

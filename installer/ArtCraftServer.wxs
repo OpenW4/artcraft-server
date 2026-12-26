@@ -11,6 +11,7 @@
     <Icon Id="ArtCraftIcon" SourceFile="$(var.IconFile)" />
     <Property Id="ARPPRODUCTICON" Value="ArtCraftIcon" />
     <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
     <Property Id="INSTALLFOLDER" Secure="yes" />
     <Property Id="ARTCRAFTDATADIR" Secure="yes" />
     <Property Id="SAVEDINSTALL" Secure="yes">

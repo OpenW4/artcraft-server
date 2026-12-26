@@ -155,8 +155,67 @@ dialog .secondary { justify-self: start; }
 @media (max-width: 880px) { .assistant-layout { grid-template-columns: minmax(0, 1fr); } }
 .package-choice { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; font-size: 12px; color: var(--muted); }
 .package-choice select { padding: 5px; border: 1px solid var(--line); border-radius: 7px; color: #234840; background: #fff; }
+.settings-form { display: grid; gap: 16px; padding: 22px; max-width: 660px; }
+.settings-form label { display: grid; gap: 6px; font-weight: 600; }
+.settings-form input, .settings-form select { padding: 9px; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.settings-form footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.server-frame { position: fixed; inset: 0; display: flex; flex-direction: column; }
+.workspace-frame {
+  flex: none; min-width: 0; display: flex; align-items: center; gap: 12px;
+  padding: 5px 10px; color: #f4faf7; background: #142e28; border-bottom: 1px solid #355047;
+}
+.workspace-tabs { display: flex; flex: 1; min-width: 0; gap: 4px; overflow-x: auto; }
+.workspace-frame button {
+  display: inline-flex; align-items: center; gap: 7px; flex: none; min-height: 33px;
+  padding: 4px 11px; border: 1px solid transparent; border-radius: 6px;
+  color: inherit; background: transparent; font-size: .9rem; white-space: nowrap;
+}
+.workspace-frame button:hover { background: #203c34; }
+.workspace-frame button[aria-pressed="true"] { background: #24483d; border-color: #8bcdb6; }
+.workspace-editor-tab { flex: none; display: flex; align-items: center; border: 1px solid transparent; border-radius: 6px; }
+.workspace-editor-tab[data-active="true"] { background: #24483d; border-color: #8bcdb6; }
+.workspace-editor-tab button[aria-pressed="true"] { border-color: transparent; }
+.workspace-frame .workspace-close { min-height: 26px; padding: 0 7px; margin-right: 3px; font-size: 18px; line-height: 1; }
+.workspace-frame button:focus-visible { outline-offset: -2px; }
+.workspace-frame .server-tab { font-weight: 650; }
+.server-tab-mark {
+  display: grid; place-items: center; width: 21px; height: 21px; border-radius: 5px;
+  color: #17382d; background: #cef6e6; font-size: 9px; font-weight: 750;
+}
+.workspace-frame .workspace-detach { border-color: #45695f; }
+.workspace-error { flex: none; }
+.native-tab-surface, .server-panel { flex: 1; min-height: 0; min-width: 0; }
+.server-panel { overflow: auto; container-type: size; }
+.server-panel .shell, .server-panel main { min-height: 100%; }
+.server-panel .sidebar { height: 100cqh; min-height: 0; }
+:root[data-theme="dark"] { color-scheme: dark; color: #e0eee9; background: #15201d; --surface: #202d28; --line: #43564e; --muted: #afc6bc; }
+:root[data-theme="dark"] :is(.job-name, input, textarea, select, dialog) { color: inherit; background: var(--surface); }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] { color-scheme: dark; color: #e0eee9; background: #15201d; --surface: #202d28; --line: #43564e; --muted: #afc6bc; }
+  :root[data-theme="system"] :is(.job-name, input, textarea, select, dialog) { color: inherit; background: var(--surface); }
+}
 .package-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: auto; }
 
 .maintenance-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .maintenance-report { margin-top: 16px !important; }
 .maintenance-report dd { overflow-wrap: anywhere; }
+
+.editor-update-card {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  z-index: 20;
+  display: grid;
+  gap: 12px;
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px #0004;
+}
+.editor-update-progress { display: grid; gap: 8px; }
+.editor-update-card progress { width: 100%; accent-color: var(--green); }
+.editor-update-card p { margin: 0; }
+.editor-update-card small { display: block; overflow-wrap: anywhere; }

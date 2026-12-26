@@ -13,7 +13,13 @@ use tempfile::NamedTempFile;
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const DATABASES: [&str; 2] = ["inventory.sqlite3", "jobs.sqlite3"];
-const SETTINGS: [&str; 2] = ["automation.json", "disable-server-updates"];
+const SETTINGS: [&str; 5] = [
+    "automation.json",
+    "disable-server-updates",
+    "live-preferences.json",
+    "editor-catalog.json",
+    "disable-editor-updates",
+];
 const TREES: [&str; 2] = ["packages", "jobs"];
 const MANIFEST: &str = "artcraft-backup.json";
 const MAX_MANIFEST: u64 = 16 * 1024 * 1024;

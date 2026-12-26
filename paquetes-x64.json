@@ -68,5 +68,79 @@
     "version": "0.0.34",
     "sha256": "484d72b1dbc81e1f22593d8b976e83b88b8861ead4d1097ad01513e2400ee6b9",
     "msi_sha256": "3254d879047049bac16d8d98b65fd0b869a4802b96c3be46a722b301ca887e1a"
+  },
+  {
+    "owner": "storytold",
+    "app": "deckcraft",
+    "version": "0.20.0+local.1",
+    "sha256": "89ba46bd5ce3ee6ee8e513688e65bbb1aa3770422b97a0834adc201c28d39aab"
+  },
+  {
+    "owner": "storytold",
+    "app": "gridcraft",
+    "version": "0.20.0+local.1",
+    "sha256": "ac2f6d05e5dfdbd5bad4d06e118542154dc134e2135df61d7f53a58883fb7186"
+  },
+  {
+    "owner": "AlienTechSoftware",
+    "app": "notecraft",
+    "version": "0.0.37+local.1",
+    "sha256": "4a8f740eaf1f616cd44e3af4b82b5ab20d63f25c83ca9eb100497335437fea7c"
+  },
+  {
+    "owner": "storytold",
+    "app": "pdfcraft",
+    "version": "0.23.2+local.1",
+    "sha256": "a16f2d411625f9e79cf6031baa456c406055badcb605a2de2a84d01ada1c4298"
+  },
+  {
+    "owner": "storytold",
+    "app": "wordcraft",
+    "version": "0.21.0+local.1",
+    "sha256": "f68e766bf42c5cfe99084b69d1f3cdfcffc914f6bf7a5099540155b59c58621a"
+  },
+  {
+    "owner": "storytold",
+    "app": "deckcraft",
+    "version": "0.20.0+local.2",
+    "sha256": "dd7890e6070ace4da917a4908257afa26a38b8ea319258ba4e45baa7a361568c"
+  },
+  {
+    "owner": "storytold",
+    "app": "wordcraft",
+    "version": "0.21.0+local.2",
+    "sha256": "43db2685af6912b0e62cef5a1783f382b407bd3fc2c52f03fa1e5bd0bf357bf4"
+  },
+  {
+    "owner": "storytold",
+    "app": "pdfcraft",
+    "version": "0.23.2+local.2",
+    "sha256": "a8600c47ab2a67d4ee01c7be79daa576668d910f28610c31bbc115241e1e8426"
+  },
+  {
+    "owner": "storytold",
+    "app": "wordcraft",
+    "version": "0.21.0+local.3",
+    "sha256": "c1a041921350d21c5c22844639e287639426472c6a81cf87a7ca5d9e6242d3d4"
+  },
+  {
+    "owner": "storytold",
+    "app": "wordcraft",
+    "version": "0.21.0+local.4",
+    "sha256": "60a57ab9948ac98775b9194019e2475ed715b709cfd20abea8c3cef89eb6451e"
+  },
+  {
+    "owner": "storytold",
+    "app": "wordcraft",
+    "version": "0.22.0",
+    "sha256": "a1776c0ae0f90b652f9a9d2c1a8c25badd793ba0bc1ca4f2f2d63b35755451c6",
+    "msi_sha256": "c7bf247575257a006fc60ebdff803d18cdd74523a27685bc49160660453a9723"
+  },
+  {
+    "owner": "storytold",
+    "app": "wordcraft",
+    "version": "0.22.0+local.1",
+    "sha256": "78309dee8fe559e25e558e1b9a7fa2a9c46203c708bf27b3aa502fc62d9ecece",
+    "msi_sha256": ""
   }
 ]
