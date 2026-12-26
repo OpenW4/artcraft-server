@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 $OutputDir = (New-Item -ItemType Directory -Path $OutputDir -Force).FullName
 $catalog = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../paquetes-x64.json') | ConvertFrom-Json
 foreach ($release in $catalog) {
+    # Compatible ZIPs are pinned locally and are not upstream release assets.
+    if ($release.version -match '^\d+\.\d+\.\d+\+local\.[1-9]\d*$') { continue }
     if ($release.owner -notmatch '^[A-Za-z0-9-]+$' -or
         $release.app -notmatch '^[a-z]+craft$' -or
         $release.version -notmatch '^\d+\.\d+\.\d+$' -or
