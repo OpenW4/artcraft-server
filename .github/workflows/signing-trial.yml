@@ -41,6 +41,7 @@ jobs:
           gh release download "$PREVIEW_TAG" --repo "$GITHUB_REPOSITORY" --dir input \
             --pattern '*.msi' --pattern '*.deb' --pattern '*.pkg' --pattern '*.sha256' --pattern SHA256SUMS
           cd input
+          sed -i 's/\r$//' SHA256SUMS ./*.sha256
           [[ $(wc -l < SHA256SUMS) == 4 ]]
           [[ $(grep -cE '^[a-f0-9]{64}  [A-Za-z0-9._-]+\.(msi|deb|pkg)$' SHA256SUMS) == 4 ]]
           for pattern in '*.msi' '*.deb' '*-macos-x86_64.pkg' '*-macos-arm64.pkg'; do

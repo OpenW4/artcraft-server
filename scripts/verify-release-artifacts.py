@@ -44,10 +44,10 @@ def verify(source, destination, revision):
     for package, digest in sorted(verified, key=lambda item: item[0].name):
         shutil.copyfile(package, destination / package.name)
         line = f"{digest}  {package.name}\n"
-        (destination / f"{package.name}.sha256").write_text(line, encoding="ascii")
+        (destination / f"{package.name}.sha256").write_text(line, encoding="ascii", newline="\n")
         lines.append(line)
         print(f"Verificado: {package.name}")
-    (destination / "SHA256SUMS").write_text("".join(lines), encoding="ascii")
+    (destination / "SHA256SUMS").write_text("".join(lines), encoding="ascii", newline="\n")
 
 
 if __name__ == "__main__":
